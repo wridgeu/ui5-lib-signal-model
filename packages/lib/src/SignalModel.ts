@@ -677,6 +677,9 @@ export default class SignalModel<T extends object = Record<string, unknown>> ext
   setProperty(path: string, value: unknown, context?: Context, asyncUpdate?: boolean): boolean;
   setProperty(path: string, value: unknown, context?: Context, asyncUpdate?: boolean): boolean {
     this._writes++;
+    // The setter of observed data checks the bindings at once, in JSONModel also for an
+    // asynchronous write
+    if (this.observe) asyncUpdate = false;
     const resolvedPath = this._resolvePath(path, context);
     if (!resolvedPath) {
       return false;
@@ -731,6 +734,8 @@ export default class SignalModel<T extends object = Record<string, unknown>> ext
     }
 
     if (this.strictLeafCheck && !(propertyName in parent)) {
+      // Objects that autoCreatePaths created on the way are there
+      this._told();
       return false;
     }
     // Only a write that takes place tells the asynchronous writes so far
@@ -1032,8 +1037,14 @@ export default class SignalModel<T extends object = Record<string, unknown>> ext
     const held = binding as unknown as Held;
     // An update still queued is taken now, as JSONModel's binding has it. The handler that
     // was removed is not told. A suspended binding checks at resume().
-    if (cancelFlush(held)) held.checkUpdate();
     held._seenWrites = this._writes;
+    if (cancelFlush(held)) {
+      try {
+        held.checkUpdate();
+      } catch {
+        // A computed that fails: nothing to show
+      }
+    }
     held._seenMerges = this._merges;
     held._held = false;
     held.unsubscribe();

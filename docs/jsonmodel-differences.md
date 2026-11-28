@@ -58,7 +58,7 @@ A binding that lost its last change handler and gets one again has missed the wr
 
 The setter of a control is affected too: see [A control setter right after a model write](#a-control-setter-right-after-a-model-write). The [`syncUpdates` option](#syncupdates-bindings-update-inside-the-write) updates the bindings inside the write, as JSONModel does.
 
-One check for several writes can also end with another result. A sorted or filtered list that gets two writes in one task is sorted once, with both applied. JSONModel sorts at the first write and does not look again at the second when that one changed a row in place, so its order or length can be the stale one. A list with extended change detection compares the keys of its rows, as in JSONModel. Two rows that change places leave a sorted or filtered list with the same keys in the same order, so no event fires and the controls stay on the old rows. JSONModel has that for a swap in one write; SignalModel also for a swap in two writes in one task, which it checks once.
+One check for several writes can also end with another result. A sorted or filtered list that gets two writes in one task is sorted once, with both applied. JSONModel sorts at the first write and does not look again at the second when that one changed a row in place, so its order or length can be the stale one. Likewise a list whose array is replaced twice in one task, the second time by rows equal to those it had, keeps the rows it had and notices the next change in one of them; JSONModel has that after a single replacement by equal rows. A list with extended change detection compares the keys of its rows, as in JSONModel. Two rows that change places leave a sorted or filtered list with the same keys in the same order, so no event fires and the controls stay on the old rows. JSONModel has that for a swap in one write; SignalModel also for a swap in two writes in one task, which it checks once.
 
 A relative tree binding with filters applies them when its context changes. JSONModel's applies them at the next write to the model and shows no nodes until then.
 
@@ -95,11 +95,11 @@ model.setProperty("/name", "Server"); // the input shows "Server" when this retu
 input.setValue("Bob"); // written, as with JSONModel
 ```
 
-With this option a write of the model updates the bindings before it returns, as JSONModel does: `setProperty`, `setData`, `mergeProperty`, `setJSON`, `loadData`, `createComputed`, `removeComputed`, and `set()` on a signal from `getSignal()`. That includes what change handlers write meanwhile. An asynchronous `setProperty` (fourth argument `true`, which a two-way binding uses) updates them in its timer, as in JSONModel. Code that reads or sets a control right after a write then finds what it finds with JSONModel, and a sorted or filtered list is checked at every write.
+With this option a write of the model updates the bindings before it returns, as JSONModel does: `setProperty`, `setData`, `mergeProperty`, `setJSON`, `loadData`, `createComputed`, `removeComputed`, and `set()` on a signal from `getSignal()`. A write made while the bindings are being updated, by a change handler or a formatter, updates them before it returns too. An asynchronous `setProperty` (fourth argument `true`, which a two-way binding uses) updates them in its timer, as in JSONModel. Code that reads or sets a control right after a write then finds what it finds with JSONModel, and a sorted or filtered list is checked at every write.
 
 What it costs: writes are no longer collected. A loop of 1,000 writes to a path updates its bindings 1,000 times and runs a computed that reads it as often, where the default does both once. A write still reaches only the bindings at, above and below its path, not every binding of the model.
 
-What stays as described on this page: the order of change events among the bindings of one write, and an error of a formatter or change handler, which is logged and not thrown out of `setProperty`. The updates queued for other SignalModels are delivered along.
+What stays as described on this page: the order of change events among the bindings of one write (a control that rebuilds its items on one event and reads a text on another, like `sap.m.ComboBox`, can show another text for its selected item after a merge), and an error of a formatter or change handler, which is logged and not thrown out of `setProperty`. The updates queued for other SignalModels are delivered along.
 
 ## Change events for objects
 
@@ -190,6 +190,8 @@ With the `observe` option (JSONModel's `bObserve`) both models put getters and s
 - A frozen or sealed object in the data, or a single property that cannot be redefined, is left as it is. JSONModel throws a `TypeError`.
 
 A key added by a direct assignment and a `push` are not observed in either model; call `refresh()` after those.
+
+An asynchronous `setProperty`, which is what a control writes with, tells the bindings like a synchronous one when the data is observed: in the microtask, or inside the write with `syncUpdates`. JSONModel's observed setter checks all bindings inside the write there.
 
 ## Not an instance of JSONModel
 

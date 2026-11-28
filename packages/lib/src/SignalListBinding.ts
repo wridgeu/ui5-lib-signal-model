@@ -259,7 +259,10 @@ export default class SignalListBinding extends ClientListBinding {
       const missed = this._missed;
       const owed = this._owed;
       this._missed = this._owed = false;
-      if (!deepEqual(internal.oList, list) || (this._merged && this._rowChanged) || forceUpdate) {
+      // A merge that changed a row did so in place, where the comparison cannot see it,
+      // unless the rows are a copy from before
+      const inPlace = this._merged && this._rowChanged && !this._ownRows;
+      if (!deepEqual(internal.oList, list) || inPlace || forceUpdate) {
         this.update();
         if (missed) {
           // As after a merge it was told of: its own rows, so that it notices the next

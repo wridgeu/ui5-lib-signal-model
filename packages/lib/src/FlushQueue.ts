@@ -26,8 +26,11 @@ export interface FlushableBinding {
  */
 let pendingUpdates = new Map<FlushableBinding, Signal.State<unknown> | Signal.Computed<unknown>>();
 let flushScheduled = false;
-/** The batch being processed, so that cancelFlush() also reaches bindings queued in it. */
-let flushing: typeof pendingUpdates | null = null;
+/**
+ * The batches being processed, so that cancelFlush() also reaches bindings queued in them.
+ * More than one when a handler writes to a model that delivers inside its writes.
+ */
+const flushing: (typeof pendingUpdates)[] = [];
 
 /**
  * Enqueue a binding for batched update in the next microtask.
@@ -55,11 +58,11 @@ function flush(): void {
   // queued for the next flush cycle, not processed in this one.
   const batch = pendingUpdates;
   pendingUpdates = new Map();
-  flushing = batch;
+  flushing.push(batch);
   try {
     deliver(batch);
   } finally {
-    flushing = null;
+    flushing.pop();
   }
 }
 
@@ -106,18 +109,16 @@ function deliver(batch: typeof pendingUpdates): void {
  * check themselves (refresh), so that no update is delivered after that check. Does nothing
  * while a flush is running.
  *
- * @param drain - Also the updates that change handlers queue meanwhile.
+ * @param inside - For a model that delivers inside its writes: also while a flush is
+ *   running, as the write of a change handler is delivered in JSONModel.
  */
-export function flushNow(drain = false): void {
-  // shortcut: handlers that still write after 100 rounds are left to the microtask
-  for (let round = 0; !flushing && pendingUpdates.size > 0 && round < (drain ? 100 : 1); round++) {
-    flush();
-  }
+export function flushNow(inside = false): void {
+  if ((flushing.length === 0 || inside) && pendingUpdates.size > 0) flush();
 }
 
 /** Whether an update is queued for the binding. */
 export function isQueued(binding: FlushableBinding): boolean {
-  return pendingUpdates.has(binding) || (flushing?.has(binding) ?? false);
+  return pendingUpdates.has(binding) || flushing.some((batch) => batch.has(binding));
 }
 
 /**
@@ -128,8 +129,8 @@ export function isQueued(binding: FlushableBinding): boolean {
  * @since 0.1.0
  */
 export function cancelFlush(binding: FlushableBinding): boolean {
-  const inBatch = flushing?.delete(binding) ?? false;
-  const queued = pendingUpdates.delete(binding) || inBatch;
+  let queued = pendingUpdates.delete(binding);
+  for (const batch of flushing) queued = batch.delete(binding) || queued;
   // The watcher of a computed notifies once per watch(): without the delivery that would
   // have armed it again, it would stay silent for good
   if (queued) binding.watcher?.watch();

@@ -1803,4 +1803,38 @@ QUnit.module("ComputedSignals", () => {
       model.destroy();
     },
   );
+
+  QUnit.test(
+    "a handler removed while a failing computed is queued; an object checked after a write",
+    async (assert) => {
+      const model = new SignalModel<Record<string, unknown>>({ a: 1, row: { obj: { x: 1 } } });
+      model.createComputed("/c", ["/a"], (a) => {
+        if (a === 2) throw new Error("boom");
+        return a;
+      });
+      const binding = model.bindProperty("/c");
+      const handler = (): void => {};
+      binding.attachChange(handler);
+      binding.initialize();
+      model.setProperty("/a", 2);
+      binding.detachChange(handler);
+      assert.notOk((binding as unknown as { _held: boolean })._held, "removed all the same");
+      model.setProperty("/a", 3);
+      binding.attachChange(handler);
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      assert.strictEqual(binding.getValue(), 3, "and it catches up");
+
+      // A check in the task of a write below an object is the event of that write
+      const object = model.bindProperty("/row/obj");
+      let events = 0;
+      object.attachChange(() => events++);
+      object.initialize();
+      events = 0;
+      model.setProperty("/row/obj/x", 2);
+      object.checkUpdate();
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      assert.strictEqual(events, 1);
+      model.destroy();
+    },
+  );
 });

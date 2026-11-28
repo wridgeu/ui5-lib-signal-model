@@ -290,4 +290,110 @@ QUnit.module("Configuration Modes", () => {
     assert.strictEqual(binding.getValue(), 7, "in the timer");
     model.destroy();
   });
+
+  QUnit.test(
+    "syncUpdates: a write in a change handler is delivered before it returns",
+    (assert) => {
+      const run = (model: JSONModel | SignalModel<Record<string, unknown>>): string => {
+        const first = model.bindProperty("/a");
+        const second = model.bindProperty("/b");
+        const third = model.bindProperty("/c");
+        const seen: unknown[] = [];
+        first.attachChange(() => {
+          model.setProperty("/b", (first.getValue() as number) * 10);
+          seen.push(`b ${second.getValue()}`, `c ${third.getValue()}`);
+        });
+        second.attachChange(() => model.setProperty("/c", (second.getValue() as number) + 1));
+        third.attachChange(() => {});
+        for (const binding of [first, second, third]) binding.initialize();
+        seen.length = 0;
+        model.setProperty("/a", 2);
+        seen.push(`after ${third.getValue()}`);
+        model.destroy();
+        return seen.join();
+      };
+      const expected = "b 20,c 21,after 21";
+      assert.strictEqual(run(new JSONModel({ a: 1, b: 1, c: 1 })), expected, "JSONModel");
+      assert.strictEqual(
+        run(new SignalModel({ a: 1, b: 1, c: 1 }, { syncUpdates: true })),
+        expected,
+        "syncUpdates",
+      );
+    },
+  );
+
+  QUnit.test(
+    "syncUpdates: a long chain of handlers, and a default model that writes",
+    async (assert) => {
+      const data: Record<string, number> = {};
+      for (let i = 0; i <= 150; i++) data[`a${i}`] = 0;
+      const model = new SignalModel<Record<string, unknown>>(data, { syncUpdates: true });
+      for (let i = 0; i < 150; i++) {
+        const binding = model.bindProperty(`/a${i}`);
+        binding.attachChange(() => model.setProperty(`/a${i + 1}`, binding.getValue()));
+        binding.initialize();
+      }
+      model.setProperty("/a0", 7);
+      assert.strictEqual(model.getProperty("/a150"), 7, "all of the chain in the write");
+
+      // From a handler that the microtask of a default model runs
+      const other = new SignalModel({ x: 1 });
+      const source = other.bindProperty("/x");
+      const target = model.bindProperty("/a0");
+      target.attachChange(() => {});
+      target.initialize();
+      let shown: unknown;
+      source.attachChange(() => {
+        model.setProperty("/a0", 20);
+        shown = target.getValue();
+      });
+      source.initialize();
+      other.setProperty("/x", 2);
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      assert.strictEqual(shown, 20, "delivered inside the write");
+
+      // A write that fails after autoCreatePaths has created objects
+      const strict = new SignalModel<Record<string, unknown>>(
+        { a: null },
+        { syncUpdates: true, autoCreatePaths: true, strictLeafCheck: true },
+      );
+      const object = strict.bindProperty("/a");
+      object.attachChange(() => {});
+      object.initialize();
+      assert.strictEqual(strict.setProperty("/a/b/c", 1), false);
+      assert.deepEqual(object.getValue(), { b: {} }, "the created objects are shown");
+      for (const each of [model, other, strict]) each.destroy();
+    },
+  );
+
+  QUnit.test(
+    "syncUpdates: a check inside a nested delivery takes the update of the outer one",
+    async (assert) => {
+      const outer = new SignalModel<Record<string, unknown>>({ p: { v: 1 }, q: { v: 1 } });
+      const inner = new SignalModel({ t: 0 }, { syncUpdates: true });
+      const objects = [outer.bindProperty("/p"), outer.bindProperty("/q")];
+      const target = inner.bindProperty("/t");
+      let events = 0;
+      let writes = 0;
+      // Delivered by the microtask of the outer model; each writes to the model that
+      // delivers at once
+      for (const object of objects) {
+        object.attachChange(() => {
+          events++;
+          inner.setProperty("/t", ++writes);
+        });
+        object.initialize();
+      }
+      // Checks both: the one whose update still waits in the batch of the microtask too
+      target.attachChange(() => objects.forEach((object) => object.checkUpdate()));
+      target.initialize();
+      events = 0;
+      outer.setProperty("/p", { v: 2 });
+      outer.setProperty("/q", { v: 2 });
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      assert.strictEqual(events, 2, "one event for each object, none again from the batch");
+      outer.destroy();
+      inner.destroy();
+    },
+  );
 });

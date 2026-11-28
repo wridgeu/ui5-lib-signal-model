@@ -1774,4 +1774,47 @@ QUnit.module("SignalPropertyBinding", () => {
       });
     },
   );
+
+  QUnit.test("observe: an asynchronous write tells like a synchronous one", async (assert) => {
+    await inBoth(assert, "typed,Bob", async (Model) => {
+      const data: Data = { name: "Bob" };
+      const model = new Model(data, true);
+      const first = model.bindProperty("/name");
+      const second = model.bindProperty("/name");
+      first.attachChange(() => {});
+      first.initialize();
+      second.attachChange(() => {});
+      second.initialize();
+      // What a control does with user input, and what a second control shows then
+      first.setValue("typed");
+      await Promise.resolve();
+      await Promise.resolve();
+      const shown = [second.getValue()];
+      // Back to the old value through the second binding: a change for it
+      second.setValue("Bob");
+      await later(20);
+      shown.push(model.getProperty("/name"));
+      model.destroy();
+      return shown;
+    });
+  });
+
+  QUnit.test("a list is not told of a merge that leaves its rows as they were", async (assert) => {
+    await inBoth(assert, "0", async (Model) => {
+      const data: Data = { items: [{ k: "a" }, { k: "b" }] };
+      const model = new Model(data);
+      const list = model.bindList("/items");
+      let events = 0;
+      list.attachChange(() => events++);
+      list.initialize();
+      model.setData({}, true);
+      await later(20);
+      events = 0;
+      model.setProperty("/items/0/k", "z", undefined, true);
+      model.setData({ items: [{ k: "a" }] }, true);
+      await later(20);
+      model.destroy();
+      return [events];
+    });
+  });
 });

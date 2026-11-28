@@ -56,10 +56,13 @@ export default class SignalPropertyBinding extends ClientPropertyBinding {
     this._shown = undefined;
     // The check covers what is queued for the binding. Left in place, it would be a second
     // event for an object, and a step back to a signal that lags an asynchronous write.
-    cancelFlush(this);
+    const queued = cancelFlush(this);
     const value = self._getValue();
-    // No signal has reported a write here, so the values are compared as in JSONModel
-    this._applyUpdate(self, value, forceUpdate || !deepEqual(value, self.oValue));
+    // Without a write that a signal has reported, the values are compared as in JSONModel.
+    // With one, an object counts as changed: it stays the same object when something
+    // below it is written.
+    const written = queued && typeof value === "object" && value !== null;
+    this._applyUpdate(self, value, forceUpdate || written || !deepEqual(value, self.oValue));
   }
 
   /**
