@@ -193,7 +193,7 @@ export default class SignalListBinding extends ClientListBinding {
   /** @since 0.1.0 */
   update(): void {
     const internal = asInternal(this);
-    this._merged = this._rowChanged = this._ownRows = false;
+    this._merged = this._rowChanged = this._ownRows = this._owed = this._missed = false;
     this._sharedRows = undefined;
     const list = this.oModel._getObject(internal.sPath, internal.oContext);
     if (list) {

@@ -95,4 +95,11 @@ export interface SignalModelOptions {
    * checks all bindings, so writes get slower.
    */
   observe?: boolean;
+  /**
+   * Update the bindings inside every write, as JSONModel does, instead of once in a
+   * microtask for all writes until then. For code that reads or sets a control right after
+   * a write of the model. Several writes in a row are then no longer collected: each one
+   * updates the bindings it reaches.
+   */
+  syncUpdates?: boolean;
 }

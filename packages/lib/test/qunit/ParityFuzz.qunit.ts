@@ -232,7 +232,7 @@ function expectedComputed(path: string, json: JSONModel): unknown {
     : (json.getProperty(path) as unknown);
 }
 
-type Mode = "default" | "autoCreatePaths" | "strictLeafCheck" | "both options";
+type Mode = "default" | "autoCreatePaths" | "strictLeafCheck" | "both options" | "syncUpdates";
 type AnyModel = JSONModel | SignalModel<Record<string, unknown>>;
 
 const contextAt = (model: AnyModel, path: string): Context | undefined =>
@@ -692,6 +692,7 @@ async function runSeed(seed: number, steps: number, mode: Mode): Promise<string>
   const signal = new SignalModel<Record<string, unknown>>(initialData(), {
     autoCreatePaths,
     strictLeafCheck,
+    syncUpdates: mode === "syncUpdates",
   });
   for (const [path, deps, fn] of COMPUTEDS) signal.createComputed(path, deps, fn);
 
@@ -1295,6 +1296,7 @@ QUnit.module("Parity fuzz (JSONModel as oracle)", () => {
     ["autoCreatePaths", Math.ceil(count / 4)],
     ["strictLeafCheck", Math.ceil(count / 4)],
     ["both options", Math.ceil(count / 4)],
+    ["syncUpdates", Math.ceil(count / 4)],
   ];
   for (const [mode, seeds] of MODES) {
     for (let seed = from; seed < from + seeds; seed++) {

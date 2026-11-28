@@ -1662,4 +1662,116 @@ QUnit.module("SignalPropertyBinding", () => {
     assert.strictEqual(tree.getRootContexts(0, 10).length, 1, "filtered for the new context");
     model.destroy();
   });
+
+  QUnit.test("resume() after writes in the same task is one event", async (assert) => {
+    await inBoth(assert, "2,1,1", async (Model) => {
+      const data: Data = { a: 0, o: { x: 1 } };
+      const model = new Model(data);
+      const binding = model.bindProperty("/a");
+      const object = model.bindProperty("/o");
+      let events = 0;
+      let objectEvents = 0;
+      binding.attachChange(() => events++);
+      binding.initialize();
+      object.attachChange(() => objectEvents++);
+      object.initialize();
+      events = objectEvents = 0;
+      binding.suspend();
+      object.suspend();
+      model.setProperty("/a", 1);
+      model.setProperty("/a", 2, undefined, true);
+      model.setProperty("/o", { x: 2 });
+      binding.resume();
+      object.resume();
+      await Promise.resolve();
+      await Promise.resolve();
+      const now = binding.getValue();
+      await later(20);
+      model.destroy();
+      return [now, events, objectEvents];
+    });
+  });
+
+  QUnit.test(
+    "a row write after a merge with other writes in its task is no event",
+    async (assert) => {
+      await inBoth(assert, "0,0,0", async (Model) => {
+        const counts: number[] = [];
+        for (const scenario of ["initialize", "asynchronous", "first handler"]) {
+          const data: Data = { items: [{ n: "a" }, { n: "b" }], a: 1 };
+          const model = new Model(data);
+          const list = model.bindList("/items");
+          let events = 0;
+          if (scenario === "first handler") {
+            // A merge before the list has a handler, then a change of the list
+            model.setData({ a: 2 }, true);
+            list.attachChange(() => events++);
+            list.initialize();
+            model.setProperty("/items", [{ n: "x" }, { n: "y" }]);
+          } else {
+            list.attachChange(() => events++);
+            list.initialize();
+            if (scenario === "initialize") {
+              model.setProperty("/items", [{ n: "x" }, { n: "y" }]);
+              model.setData({ a: 2 }, true);
+              list.initialize();
+            } else {
+              // After an earlier merge, an edit and a merge before its timer
+              model.setData({ a: 2 }, true);
+              await later(20);
+              model.setProperty("/items/0/n", "x", undefined, true);
+              model.setData({ a: 3 }, true);
+            }
+          }
+          await later(20);
+          events = 0;
+          model.setProperty("/items/0/n", "q");
+          await later(20);
+          counts.push(events);
+          model.destroy();
+        }
+        return counts;
+      });
+    },
+  );
+
+  QUnit.test("observe: undefined written to a new key is undefined", async (assert) => {
+    await inBoth(assert, '{"a":{}},true', async (Model) => {
+      const data: Data = { a: {} };
+      const model = new Model(data, true);
+      model.setProperty("/a/x", undefined);
+      const shown = [model.getJSON(), model.getProperty("/a/x") === undefined];
+      model.destroy();
+      return shown;
+    });
+  });
+
+  QUnit.test(
+    "a write that fails tells no asynchronous write; a removed handler",
+    async (assert) => {
+      await inBoth(assert, "n0,n0", async (Model) => {
+        const data: Data = { n: "n0", m: "m0" };
+        const model = new Model(data);
+        const binding = model.bindProperty("/n");
+        binding.attachChange(() => {});
+        binding.initialize();
+        model.setProperty("/n", "y1", undefined, true);
+        model.setProperty("/nope/x", 1);
+        binding.suspend();
+        const suspended = binding.getValue();
+        // A write, the last handler removed, and the old value set through the binding
+        const other = model.bindProperty("/m");
+        const handler = (): void => {};
+        other.attachChange(handler);
+        other.initialize();
+        model.setProperty("/m", "x0");
+        other.detachChange(handler);
+        other.setValue("m0");
+        await later(20);
+        const shown = [suspended, model.getProperty("/m") === "m0" ? "n0" : "lost"];
+        model.destroy();
+        return shown;
+      });
+    },
+  );
 });

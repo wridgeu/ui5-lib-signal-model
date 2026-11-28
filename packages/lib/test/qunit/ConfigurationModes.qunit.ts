@@ -1,4 +1,6 @@
 import SignalModel from "ui5/model/signal/SignalModel";
+import JSONModel from "sap/ui/model/json/JSONModel";
+import Input from "sap/m/Input";
 
 QUnit.module("Configuration Modes", () => {
   // =========================================================================
@@ -207,4 +209,85 @@ QUnit.module("Configuration Modes", () => {
       }, 50);
     },
   );
+
+  QUnit.test("syncUpdates: a control setter right after a model write", (assert) => {
+    const ends = [
+      new JSONModel({ name: "Bob" }),
+      new SignalModel({ name: "Bob" }, { syncUpdates: true }),
+      new SignalModel({ name: "Bob" }),
+    ].map((model) => {
+      const input = new Input({ value: "{/name}" });
+      input.setModel(model);
+      model.setProperty("/name", "Server");
+      // What the input showed before: no change for it unless it was updated
+      input.setValue("Bob");
+      const end = model.getProperty("/name") as string;
+      input.destroy();
+      model.destroy();
+      return end;
+    });
+    assert.deepEqual(ends, ["Bob", "Bob", "Server"], "JSONModel, syncUpdates, default");
+  });
+
+  QUnit.test("syncUpdates: every write updates the bindings before it returns", (assert) => {
+    const model = new SignalModel<Record<string, unknown>>(
+      { a: 1, b: 0, o: { x: 1 }, rows: [1] },
+      { syncUpdates: true },
+    );
+    const binding = model.bindProperty("/a");
+    const other = model.bindProperty("/b");
+    const list = model.bindList("/rows");
+    const seen: unknown[] = [];
+    binding.attachChange(() => {
+      seen.push(binding.getValue());
+      // A write in a handler is delivered with the write that called it
+      model.setProperty("/b", binding.getValue());
+    });
+    binding.initialize();
+    other.attachChange(() => {});
+    other.initialize();
+    list.attachChange(() => {});
+    list.initialize();
+    seen.length = 0;
+
+    model.setProperty("/a", 2);
+    model.setProperty("/a", 3);
+    assert.deepEqual(seen, [2, 3], "an event per write");
+    assert.strictEqual(other.getValue(), 3, "what the handler wrote");
+
+    model.setData({ a: 4, b: 0, o: { x: 1 }, rows: [1, 2] });
+    assert.deepEqual([binding.getValue(), list.getLength()], [4, 2], "setData");
+    model.setData({ a: 5 }, true);
+    model.mergeProperty("/rows", [1, 2, 3]);
+    assert.deepEqual([binding.getValue(), list.getLength()], [5, 3], "merges");
+
+    model.createComputed("/c", ["/a"], (a) => a + 1);
+    const computed = model.bindProperty("/c");
+    computed.attachChange(() => {});
+    computed.initialize();
+    model.removeComputed("/c");
+    model.createComputed("/c", ["/a"], (a) => a * 2);
+    assert.strictEqual(computed.getValue(), 10, "a computed that is defined anew");
+    model.setProperty("/a", 6);
+    assert.strictEqual(computed.getValue(), 12, "a computed");
+    model.removeComputed("/c");
+    assert.strictEqual(computed.getValue(), undefined, "a removed computed");
+
+    // An asynchronous write is told in its timer, as in JSONModel: run the timer by hand
+    const original = window.setTimeout;
+    let timer = (): void => {};
+    window.setTimeout = ((callback: () => void) => {
+      timer = callback;
+      return 0;
+    }) as typeof window.setTimeout;
+    try {
+      model.setProperty("/a", 7, undefined, true);
+    } finally {
+      window.setTimeout = original;
+    }
+    assert.strictEqual(binding.getValue(), 6, "not yet");
+    timer();
+    assert.strictEqual(binding.getValue(), 7, "in the timer");
+    model.destroy();
+  });
 });

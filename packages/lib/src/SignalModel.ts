@@ -145,6 +145,7 @@ export default class SignalModel<T extends object = Record<string, unknown>> ext
   private _mayHoldUndefined = true;
   private autoCreatePaths: boolean;
   private strictLeafCheck: boolean;
+  private syncUpdates: boolean;
   private observe: boolean;
   private _importChain: Promise<void> = Promise.resolve();
   private _abortController: AbortController | null = new AbortController();
@@ -169,6 +170,7 @@ export default class SignalModel<T extends object = Record<string, unknown>> ext
     this.autoCreatePaths = settings.autoCreatePaths ?? false;
     this.strictLeafCheck = settings.strictLeafCheck ?? false;
     this.observe = settings.observe ?? false;
+    this.syncUpdates = settings.syncUpdates ?? false;
 
     if (typeof dataOrUrl === "string") {
       this.oData = {} as T;
@@ -176,7 +178,7 @@ export default class SignalModel<T extends object = Record<string, unknown>> ext
     } else {
       // As JSONModel: anything but an object is no data
       this.oData = (dataOrUrl && typeof dataOrUrl === "object" ? dataOrUrl : {}) as T;
-      this._observeData();
+      this._observeData(this.oData);
     }
   }
 
@@ -199,7 +201,7 @@ export default class SignalModel<T extends object = Record<string, unknown>> ext
    * as JSONModel's observeData() does. A setter observes the new value and calls
    * checkUpdate().
    */
-  private _observeData(root: unknown = this.oData, at?: object, atKey?: string | number): void {
+  private _observeData(root: unknown, at?: object, atKey?: string | number): void {
     if (!this.observe) return;
     // Each object once: data may refer to itself
     const seen = new WeakSet<object>();
@@ -591,10 +593,11 @@ export default class SignalModel<T extends object = Record<string, unknown>> ext
   setData(data: T | Partial<T>, merge?: boolean): void;
   setData(data: T | Partial<T>, merge?: boolean): void {
     this._writes++;
+    // Before the asynchronous writes so far are told, which JSONModel does after the merge
+    if (merge) for (const binding of this._listBindings) binding._beforeMerge();
     this._syncPending();
     if (merge) {
       this._merges++;
-      for (const binding of this._listBindings) binding._beforeMerge();
       // Nothing to merge in, but JSONModel still rebuilds its data: see _dropUndefined().
       // Of a string, the characters are merged in, as there.
       if (!data || typeof data !== "object") {
@@ -632,18 +635,19 @@ export default class SignalModel<T extends object = Record<string, unknown>> ext
         // Also after an error of the payload: the rows it changed until then are changed
         for (const binding of this._listBindings) binding._onMerge("/");
       }
-      this._observeData();
+      this._observeData(this.oData);
       // The data itself as payload, after changes made to it directly: nothing to merge,
       // every binding checks. JSONModel does that on every write.
       if (data === this.oData) this.checkUpdate();
     } else {
       this.oData = data as T;
       this._mayHoldUndefined = true;
-      this._observeData();
+      this._observeData(this.oData);
       if (this.registry.size > 0) {
         this.registry.invalidateAll(this._readPath);
       }
     }
+    this._told();
   }
 
   /**
@@ -700,7 +704,6 @@ export default class SignalModel<T extends object = Record<string, unknown>> ext
     const objectPath = resolvedPath.substring(0, lastSlash || 1);
     const propertyName = resolvedPath.substring(lastSlash + 1);
 
-    if (!asyncUpdate) this._syncPending();
     let parent = this._getObject(objectPath) as Record<string, unknown> | undefined;
     // A function can be one the data only inherits, like /hasOwnProperty
     if (this._leadsIntoPrototype(resolvedPath, typeof parent === "function")) {
@@ -730,6 +733,8 @@ export default class SignalModel<T extends object = Record<string, unknown>> ext
     if (this.strictLeafCheck && !(propertyName in parent)) {
       return false;
     }
+    // Only a write that takes place tells the asynchronous writes so far
+    if (!asyncUpdate) this._syncPending();
     // Also to a truthy primitive, as in JSONModel: the assignment throws a TypeError
     this._assign(parent, propertyName, value);
     if (this.observe) {
@@ -775,7 +780,13 @@ export default class SignalModel<T extends object = Record<string, unknown>> ext
       }
     }
 
+    if (!asyncUpdate) this._told();
     return true;
+  }
+
+  /** With the `syncUpdates` option: the bindings are updated before the write returns. */
+  private _told(): void {
+    if (this.syncUpdates) flushNow(true);
   }
 
   private _bulkSyncTimer: ReturnType<typeof setTimeout> | null = null;
@@ -807,6 +818,7 @@ export default class SignalModel<T extends object = Record<string, unknown>> ext
           return;
         }
         this._syncPending();
+        this._told();
       }, 0);
     }
   }
@@ -905,8 +917,8 @@ export default class SignalModel<T extends object = Record<string, unknown>> ext
       return false;
     }
 
-    this._syncPending();
     for (const binding of this._listBindings) binding._beforeMerge();
+    this._syncPending();
     const existing = this._getObject(resolvedPath);
     // Like a merge with setData: only two arrays or two plain objects are merged
     if (
@@ -953,8 +965,9 @@ export default class SignalModel<T extends object = Record<string, unknown>> ext
         } finally {
           if (this.registry.size > 0) this.registry.invalidateAll(this._readPath);
           for (const binding of this._listBindings) binding._onMerge("/");
-          this._observeData();
+          this._observeData(this.oData);
         }
+        this._told();
         return true;
       }
       if (changed && this.registry.size > 0) {
@@ -965,7 +978,7 @@ export default class SignalModel<T extends object = Record<string, unknown>> ext
       if (changed) this._observeData(existing);
       // What is there already as payload, after changes made to it directly
       if (existing === value) this.checkUpdate();
-
+      this._told();
       return true;
     }
 
@@ -1017,8 +1030,10 @@ export default class SignalModel<T extends object = Record<string, unknown>> ext
     (ClientModel.prototype as unknown as BindingKeeper).removeBinding.call(this, binding);
     if (!("_held" in binding)) return;
     const held = binding as unknown as Held;
-    // With an update still queued it has not heard of every write: it catches up when held again
-    held._seenWrites = cancelFlush(held) ? -1 : this._writes;
+    // An update still queued is taken now, as JSONModel's binding has it. The handler that
+    // was removed is not told. A suspended binding checks at resume().
+    if (cancelFlush(held)) held.checkUpdate();
+    held._seenWrites = this._writes;
     held._seenMerges = this._merges;
     held._held = false;
     held.unsubscribe();
@@ -1254,6 +1269,7 @@ export default class SignalModel<T extends object = Record<string, unknown>> ext
     // Bindings at this path or below it have to follow the new computed. They are on state
     // signals, which the index lists, unless they follow a computed further up.
     this._resubscribe(nested ? this._subscribedAt(path) : [path, ...this.registry.below(path)]);
+    this._told();
     return result;
   }
 
@@ -1283,6 +1299,7 @@ export default class SignalModel<T extends object = Record<string, unknown>> ext
     // Bindings at the path or below it follow the data again. Those below had no signal
     // of their own, so no index lists them.
     this._resubscribe(this._subscribedAt(path));
+    this._told();
   }
 
   /**

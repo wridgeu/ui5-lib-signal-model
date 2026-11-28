@@ -310,12 +310,24 @@ model.setProperty("/a/b/c", value)
 
 All other APIs (`setData`, `getData`, `getProperty`, `bindProperty`, `bindList`, `bindTree`) behave identically regardless of configuration.
 
+### Synchronous Updates
+
+By default the bindings update in a microtask, once for all writes until then. In the task of a write a control therefore still shows the old value. Code that sets that old value on the control right after the write (`model.setProperty("/name", "Server"); input.setValue("Bob")` on an input that shows "Bob") writes nothing, because for the control nothing changes; with JSONModel "Bob" is written.
+
+Write to the model instead of the control where you can. Where you cannot, `syncUpdates` makes every write update the bindings before it returns, as JSONModel does:
+
+```js
+const model = new SignalModel(data, { syncUpdates: true });
+```
+
+The price is that writes are no longer collected: each one updates the bindings it reaches. See [the differences](../../docs/jsonmodel-differences.md#syncupdates-bindings-update-inside-the-write) for what the option covers.
+
 ### Known Differences from JSONModel
 
 The same operations run against both models in a randomized test, and UI5's own tests of the JSON model run against SignalModel. Nine differences remain on purpose:
 
 - **A merge works on the data in place.** The data after `setData(data, true)` or `mergeProperty` equals JSONModel's, but the existing objects are changed instead of rebuilt: `getData()` stays the same object. Data you changed directly needs `refresh()` before a merge drops its `undefined` keys.
-- **Bindings update in a microtask**, not inside `setProperty`. A control shows the new value one microtask later, and an error in a formatter is logged instead of thrown out of `setProperty`.
+- **Bindings update in a microtask**, not inside `setProperty`. A control shows the new value one microtask later, a control setter called before that with the value the control still shows writes nothing (the `syncUpdates` option is for such code), and an error in a formatter is logged instead of thrown out of `setProperty`.
 - **A binding on an object or array fires for every write below it.** A formatter that reads from the object always shows current content; JSONModel can keep the old text.
 - **A list binding keyed by the row object** does not fire after a merge that changed nothing. JSONModel's does, because its merge replaces every row object.
 - **Data changed directly in `getData()` needs `refresh()`.** JSONModel checks all bindings on every write and so finds such a change with the next write anywhere; SignalModel tells only the bindings at, above and below the written path.
@@ -354,10 +366,10 @@ A sorted, filtered or grouped list sorts and filters again after a merge that ch
 
 ```typescript
 // Data constructor (most common)
-new SignalModel<T>(data?: T, options?: { autoCreatePaths?: boolean; strictLeafCheck?: boolean; observe?: boolean } | boolean)
+new SignalModel<T>(data?: T, options?: { autoCreatePaths?: boolean; strictLeafCheck?: boolean; observe?: boolean; syncUpdates?: boolean } | boolean)
 
 // URL constructor -- loads JSON from a URL (calls loadData internally)
-new SignalModel(url: string, options?: { autoCreatePaths?: boolean; strictLeafCheck?: boolean; observe?: boolean } | boolean)
+new SignalModel(url: string, options?: { autoCreatePaths?: boolean; strictLeafCheck?: boolean; observe?: boolean; syncUpdates?: boolean } | boolean)
 ```
 
 ### JSONModel-Compatible Methods

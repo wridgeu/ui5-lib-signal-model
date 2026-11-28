@@ -105,9 +105,14 @@ function deliver(batch: typeof pendingUpdates): void {
  * Delivers the queued updates now, those of all models. Used before all bindings of a model
  * check themselves (refresh), so that no update is delivered after that check. Does nothing
  * while a flush is running.
+ *
+ * @param drain - Also the updates that change handlers queue meanwhile.
  */
-export function flushNow(): void {
-  if (!flushing && pendingUpdates.size > 0) flush();
+export function flushNow(drain = false): void {
+  // shortcut: handlers that still write after 100 rounds are left to the microtask
+  for (let round = 0; !flushing && pendingUpdates.size > 0 && round < (drain ? 100 : 1); round++) {
+    flush();
+  }
 }
 
 /** Whether an update is queued for the binding. */
