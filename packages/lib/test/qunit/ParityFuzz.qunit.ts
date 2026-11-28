@@ -41,7 +41,8 @@ import type TreeBinding from "sap/ui/model/TreeBinding";
  * - computeds, against the same function applied to JSONModel's data.
  * Operations: setProperty (also through a context), a binding's setValue, typing into an
  * input, setData replace and merge, mergeProperty, loadData, setContext, sort, filter,
- * suspend and resume, redefining a computed, bindElement, growing a list, scrolling a
+ * suspend and resume, redefining or removing a computed, bindElement, growing a list,
+ * scrolling a
  * table, expanding a tree, setMessages.
  * The options autoCreatePaths and strictLeafCheck run against JSONModel plus the rule
  * the option adds.
@@ -225,8 +226,13 @@ const COMPUTED_READS: [string, string][] = [
   ["/cChain", ""],
 ];
 
+/** The computeds a seed has removed without defining them again: plain paths then */
+const removed = new Set<string>();
+
 function expectedComputed(path: string, json: JSONModel): unknown {
-  const computed = COMPUTEDS.find(([computedPath]) => computedPath === path);
+  const computed = removed.has(path)
+    ? undefined
+    : COMPUTEDS.find(([computedPath]) => computedPath === path);
   return computed
     ? computed[2](...computed[1].map((dep) => expectedComputed(dep, json)))
     : (json.getProperty(path) as unknown);
@@ -694,6 +700,7 @@ async function runSeed(seed: number, steps: number, mode: Mode): Promise<string>
     strictLeafCheck,
     syncUpdates: mode === "syncUpdates",
   });
+  removed.clear();
   for (const [path, deps, fn] of COMPUTEDS) signal.createComputed(path, deps, fn);
 
   // UI5's sorter, some filter operators and some types throw for some values (a symbol, an
@@ -1081,9 +1088,21 @@ async function runSeed(seed: number, steps: number, mode: Mode): Promise<string>
       refreshed = forced;
     } else {
       const [computedPath, deps, fn] = pick(COMPUTEDS);
-      description = `redefine computed ${computedPath}`;
       signal.removeComputed(computedPath);
-      signal.createComputed(computedPath, deps, fn);
+      // Not one that another computed reads: that one would fail and keep its last value,
+      // which is the documented behaviour and nothing JSONModel can be compared with
+      const read = COMPUTEDS.some(([, others]) =>
+        others.some((dep) => dep === computedPath || dep.startsWith(`${computedPath}/`)),
+      );
+      if (!read && random() < 0.5) {
+        // The path follows the data from here on, where there is none
+        description = `remove computed ${computedPath}`;
+        removed.add(computedPath);
+      } else {
+        description = `redefine computed ${computedPath}`;
+        signal.createComputed(computedPath, deps, fn);
+        removed.delete(computedPath);
+      }
     }
 
     await Promise.resolve();

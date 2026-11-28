@@ -23,7 +23,12 @@ const TESTS = [
   "JSONTreeBinding",
   "JSONTwoWay",
 ];
-const SOURCE = `https://raw.githubusercontent.com/UI5/openui5/${version}/src/sap.ui.core/test/sap/ui/core/qunit/json/`;
+// The commit of each release tag: a tag can be moved, a commit cannot. For a new UI5
+// version, add the commit its tag points to (git ls-remote, the line with "^{}").
+const COMMITS = { "1.154.0": "aa4440d8133212f2ce69afc910449dcc78aa954b" };
+const commit = COMMITS[version];
+if (!commit) throw new Error(`No commit known for OpenUI5 ${version}: add it to COMMITS`);
+const SOURCE = `https://raw.githubusercontent.com/UI5/openui5/${commit}/src/sap.ui.core/test/sap/ui/core/qunit/json/`;
 // source file -> where the page finds it
 const FILES = {
   ...Object.fromEntries(TESTS.map((name) => [`${name}.qunit.js`, `${name}.qunit.js`])),
