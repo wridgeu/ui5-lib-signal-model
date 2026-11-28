@@ -50,6 +50,8 @@ sequenceDiagram
 ```
 
 - **One microtask per synchronous block**, regardless of how many bindings or binding types are notified.
+- **JSONModel's order within a flush.** The bindings of a flush are told in the order in which they got their first change handler, which is the order JSONModel checks them in. Controls rely on it (see [the differences](jsonmodel-differences.md#bindings-update-in-a-microtask)).
+- **Inside the write with `syncUpdates`.** A model created with that option flushes at the end of every write, also when the write is made by a change handler during a flush: what still waits in the running flushes is delivered first. Beyond 100 writes nested in one another a write returns, and its updates follow as the handlers above it return.
 - **Map-based deduplication**: `Map<binding, signal>` ensures each binding appears at most once. Rapid-fire `setProperty` calls (e.g., updating 10 fields in a loop) produce exactly one `checkUpdate` per affected binding.
 - **Error isolation**: The flush reads the current value (`signal.get()`, inside `try/catch` so a throwing computed cannot abort the batch), then updates the binding. A binding on a computed has a watcher, which fires at most once between `watch()` calls, so the flush re-arms it first. For direct property bindings, the already-read value is passed straight to `_checkUpdateFromSignal`, avoiding a second path traversal.
 - **Cancelled updates**: An update earlier in a batch can destroy a binding or move it to another path (a list re-using an item for a different row). `cancelFlush()` then removes the binding from the batch being processed as well, so the value of its old path is not applied to it.

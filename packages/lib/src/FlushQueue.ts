@@ -7,6 +7,8 @@ import { Signal } from "signal-polyfill";
 export interface FlushableBinding {
   watcher: Signal.subtle.Watcher | null;
   checkUpdate(forceUpdate?: boolean): void;
+  /** See nextOrder() */
+  _order?: number;
   _checkUpdateFromSignal?(value: unknown): void;
 }
 
@@ -31,6 +33,8 @@ let flushScheduled = false;
  * More than one when a handler writes to a model that delivers inside its writes.
  */
 const flushing: (typeof pendingUpdates)[] = [];
+/** How deep flushNow() is nested in deliveries of its own */
+let nested = 0;
 
 /**
  * Enqueue a binding for batched update in the next microtask.
@@ -53,11 +57,29 @@ export function scheduleFlush(
   }
 }
 
+let order = 0;
+
+/**
+ * The place of a binding among all bindings, taken when it gets its first change handler:
+ * the order in which JSONModel checks them.
+ */
+export function nextOrder(): number {
+  return ++order;
+}
+
 function flush(): void {
   // Swap the map so new notifications during checkUpdate() are
   // queued for the next flush cycle, not processed in this one.
-  const batch = pendingUpdates;
+  const queued = pendingUpdates;
   pendingUpdates = new Map();
+  // In the order in which JSONModel checks its bindings. A control relies on it: a
+  // sap.m.MultiComboBox that hears of its items before its selected keys writes the old
+  // keys back.
+  const batch =
+    queued.size > 1
+      ? // oxlint-disable-next-line unicorn/no-array-sort -- a copy already; toSorted() is too new for UI5's browsers
+        new Map([...queued].sort((a, b) => (a[0]._order ?? 0) - (b[0]._order ?? 0)))
+      : queued;
   flushing.push(batch);
   try {
     deliver(batch);
@@ -113,14 +135,23 @@ function deliver(batch: typeof pendingUpdates): void {
  *   running, as the write of a change handler is delivered in JSONModel.
  */
 export function flushNow(inside = false): void {
-  if (flushing.length > 0) {
-    // shortcut: a chain of handler writes deeper than this is left to the microtask, as
-    // the stack would not hold much more. Raise it if a real chain is deeper.
-    if (!inside || flushing.length >= 100) return;
+  if (flushing.length === 0) {
+    // What handlers queue beyond the depth below is delivered here, round by round.
+    // shortcut: handlers that still queue after 100 rounds are left to the microtask.
+    for (let round = 0; pendingUpdates.size > 0 && round < (inside ? 100 : 1); round++) flush();
+    return;
+  }
+  // Every handler that writes adds a level, and the stack holds only so many: beyond this
+  // depth a write returns, and its updates follow when the handlers above it return
+  if (!inside || nested >= 100) return;
+  nested++;
+  try {
     // What still waits in the flushes that are running: JSONModel's write checks all
     for (const batch of flushing) deliver(batch);
+    if (pendingUpdates.size > 0) flush();
+  } finally {
+    nested--;
   }
-  if (pendingUpdates.size > 0) flush();
 }
 
 /** Whether an update is queued for the binding. */

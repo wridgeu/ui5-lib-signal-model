@@ -1,6 +1,8 @@
 import SignalModel from "ui5/model/signal/SignalModel";
 import JSONModel from "sap/ui/model/json/JSONModel";
 import Input from "sap/m/Input";
+import MultiComboBox from "sap/m/MultiComboBox";
+import Item from "sap/ui/core/Item";
 
 QUnit.module("Configuration Modes", () => {
   // =========================================================================
@@ -430,9 +432,99 @@ QUnit.module("Configuration Modes", () => {
       });
       binding.initialize();
       model.setProperty("/n", 1);
-      assert.ok((model.getProperty("/n") as number) >= 100, "100 steps inside the write");
-      await new Promise((resolve) => setTimeout(resolve, 50));
-      assert.deepEqual([model.getProperty("/n"), binding.getValue()], [800, 800], "then all of it");
+      assert.deepEqual(
+        [model.getProperty("/n"), binding.getValue()],
+        [800, 800],
+        "all of it inside the write",
+      );
+      model.destroy();
+    },
+  );
+
+  QUnit.test("syncUpdates: many bindings whose handlers write, in one write", (assert) => {
+    // More than the stack holds when every handler's write is nested in the one before
+    const count = 20000;
+    const data = (value: number): Record<string, number> => {
+      const all: Record<string, number> = { y: 0 };
+      for (let i = 0; i < count; i++) all[`p${i}`] = value;
+      return all;
+    };
+    const model = new SignalModel<Record<string, unknown>>(data(0), { syncUpdates: true });
+    let events = 0;
+    for (let i = 0; i < count; i++) {
+      const binding = model.bindProperty(`/p${i}`);
+      binding.attachChange(() => {
+        events++;
+        model.setProperty("/y", (model.getProperty("/y") as number) + 1);
+      });
+      binding.initialize();
+    }
+    events = 0;
+    model.setData(data(1));
+    assert.deepEqual([events, model.getProperty("/y")], [count, count], "all inside the write");
+    model.destroy();
+  });
+
+  QUnit.test(
+    "bindings are told in JSONModel's order: a MultiComboBox keeps loaded keys",
+    async (assert) => {
+      const data = (): Record<string, unknown> => ({
+        form: { k1: ["b", "c"], keys: ["b", "c"] },
+        opts: [
+          { k: "a", t: "A" },
+          { k: "b", t: "B" },
+          { k: "c", t: "C" },
+        ],
+      });
+      const ends: unknown[] = [];
+      for (const model of [
+        new JSONModel(data()),
+        new SignalModel(data()),
+        new SignalModel(data(), { syncUpdates: true }),
+      ]) {
+        // The second box hears of the items path through the binding of the first
+        const boxes = ["/form/k1", "/form/keys"].map((path) => {
+          const box = new MultiComboBox({
+            selectedKeys: `{${path}}`,
+            items: { path: "/opts", template: new Item({ key: "{k}", text: "{t}" }) },
+          });
+          box.setModel(model);
+          return box;
+        });
+        // One selected key leaves the list with the load
+        model.setData({
+          form: { keys: ["a"], k1: ["a"] },
+          opts: [
+            { k: "a", t: "A" },
+            { k: "b", t: "B" },
+          ],
+        });
+        await new Promise((resolve) => setTimeout(resolve, 50));
+        ends.push(model.getProperty("/form/keys"));
+        for (const box of boxes) box.destroy();
+        model.destroy();
+      }
+      assert.deepEqual(ends, [["a"], ["a"], ["a"]], "JSONModel, default, syncUpdates");
+    },
+  );
+
+  QUnit.test(
+    "bindings of one delivery are told in the order of their first handler",
+    async (assert) => {
+      const model = new SignalModel<Record<string, unknown>>({ a: 1, b: 1, c: 1 });
+      const heard: string[] = [];
+      // Registered against the order of the paths and of the writes
+      for (const name of ["c", "a", "b"]) {
+        const binding = model.bindProperty(`/${name}`);
+        binding.attachChange(() => heard.push(name));
+        binding.initialize();
+      }
+      heard.length = 0;
+      model.setProperty("/b", 2);
+      model.setProperty("/a", 2);
+      model.setProperty("/c", 2);
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      assert.deepEqual(heard, ["c", "a", "b"]);
       model.destroy();
     },
   );

@@ -6,7 +6,14 @@ import ui5IsPlainObject from "sap/base/util/isPlainObject";
 import type Binding from "sap/ui/model/Binding";
 import type Context from "sap/ui/model/Context";
 import SignalRegistry, { type Subscriber } from "./SignalRegistry";
-import { cancelFlush, flushNow, scheduleFlush, type FlushableBinding } from "./FlushQueue";
+import {
+  cancelFlush,
+  flushNow,
+  isQueued,
+  nextOrder,
+  scheduleFlush,
+  type FlushableBinding,
+} from "./FlushQueue";
 import SignalPropertyBinding from "./SignalPropertyBinding";
 import SignalListBinding from "./SignalListBinding";
 import SignalTreeBinding from "./SignalTreeBinding";
@@ -1022,6 +1029,7 @@ export default class SignalModel<T extends object = Record<string, unknown>> ext
     if (!("_held" in binding)) return;
     const held = binding as unknown as Held;
     held._held = true;
+    held._order = nextOrder();
     held.subscribe();
     // Written since the binding was last held: it has not heard of that. JSONModel's
     // binding hears at the next write anywhere, this one in the next microtask.
@@ -1123,6 +1131,12 @@ export default class SignalModel<T extends object = Record<string, unknown>> ext
     // the signals in line, then let every binding check, as JSONModel does.
     if (!asyncMode && this.registry.size > 0) {
       flushNow();
+      // What is still queued then, in a flush that is running: for a binding on an object
+      // the only sign of a write below it. Noted before the signals are brought in line,
+      // which queues the bindings on computeds without any write.
+      for (const binding of asInternal(this).getBindings()) {
+        if (binding instanceof SignalPropertyBinding && isQueued(binding)) binding._owed = true;
+      }
       // Without notifying: every binding checks below. That covers the asynchronous
       // writes so far, as JSONModel's check cancels its timer.
       this.registry.invalidateAll(this._readPath, false);
@@ -1133,10 +1147,9 @@ export default class SignalModel<T extends object = Record<string, unknown>> ext
       }
       // Every binding checks below, so what is queued for one is dropped: the update of a
       // computed, which notifies its watchers itself, and those of a flush that is running
-      // when a change handler has called this. A property binding takes its own in its
-      // check: for an object it is the only sign of a write below it.
+      // when a change handler has called this
       for (const binding of asInternal(this).getBindings()) {
-        if (!(binding instanceof SignalPropertyBinding)) cancelFlush(binding);
+        cancelFlush(binding);
         binding.watcher?.watch();
       }
     }

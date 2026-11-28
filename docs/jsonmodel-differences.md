@@ -52,7 +52,7 @@ await Promise.resolve();
 text.getText(); // "Bob"
 ```
 
-The order of the change events of one write differs as well. JSONModel checks its bindings in the order in which they got their first change handler. SignalModel tells the bindings of the written path first, then those of the paths above it, then those below it. Code should not depend on which of two bindings hears first.
+The order of the change events is JSONModel's: the bindings are told in the order in which they got their first change handler. Controls rely on it. A `sap.m.MultiComboBox`, for one, has to hear of its selected keys before its items, or it writes the old keys back. What differs is what one round covers: all writes until the microtask, where JSONModel has a round per write. A control that reads one binding while it handles the event of another, like `sap.m.ComboBox` with the text of its selected item, can therefore end with another text when several of its bindings change in one task.
 
 A binding that lost its last change handler and gets one again has missed the writes in between. JSONModel's binding notices at the next write anywhere in the model, SignalModel's in the next microtask after the handler is attached. A list binding fires then if a merge took place in between, also when that merge did not change its rows, and once more at the next change in one of its rows. A write in the same task as the removal of the last handler reaches the binding, but not that handler. A `setValue` on a binding that has not caught up yet is compared with the value the model holds; JSONModel compares with the stale one and may drop the write. The same holds after the `refresh()` of any binding, which tells the asynchronous writes so far.
 
@@ -99,7 +99,7 @@ With this option a write of the model updates the bindings before it returns, as
 
 What it costs: writes are no longer collected. A loop of 1,000 writes to a path updates its bindings 1,000 times and runs a computed that reads it as often, where the default does both once. A write still reaches only the bindings at, above and below its path, not every binding of the model.
 
-What stays as described on this page: the order of change events among the bindings of one write (a control that rebuilds its items on one event and reads a text on another, like `sap.m.ComboBox`, can show another text for its selected item after a merge), and an error of a formatter or change handler, which is logged and not thrown out of `setProperty`. An asynchronous write that a change handler makes reaches the other bindings in its timer; in JSONModel those that are checked after that handler show it at once. A chain of change handlers that write is followed inside the write for 100 steps and in microtasks from there. The updates queued for other SignalModels are delivered along.
+What stays as described on this page: an error of a formatter or change handler, which is logged and not thrown out of `setProperty`. An asynchronous write that a change handler makes reaches the other bindings in its timer; in JSONModel those that are checked after that handler show it at once. Change handlers that write are followed inside the write. Beyond 100 writes nested in one another, a write returns before its bindings are updated; they follow when the handlers above it return, still inside the first write. The updates queued for other SignalModels are delivered along.
 
 ## Change events for objects
 

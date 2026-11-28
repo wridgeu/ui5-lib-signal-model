@@ -40,8 +40,13 @@ export default class SignalPropertyBinding extends ClientPropertyBinding {
   private _subscribedPath: string | null = null;
   private _previousResolvedPath: string | undefined = undefined;
   private _isDirectSignal = false;
-  /** refresh() found an update queued for the binding: see checkUpdate() */
-  private _owed = false;
+  /**
+   * A refresh of the binding or the model found an update queued for the binding: see
+   * checkUpdate().
+   *
+   * @internal
+   */
+  _owed = false;
   /** The object written by setValue, while the model still has to tell of that write */
   private _shown: unknown = undefined;
 

@@ -1837,4 +1837,31 @@ QUnit.module("ComputedSignals", () => {
       model.destroy();
     },
   );
+
+  QUnit.test("a handler on an object computed that refreshes the model fires once", (assert) => {
+    const model = new SignalModel<Record<string, unknown>>({
+      items: [{ v: 1 }, { v: 2 }],
+      count: 0,
+    });
+    model.createComputed("/visible", ["/items"], (items) =>
+      (items as { v: number }[]).filter((item) => item.v > 0),
+    );
+    const binding = model.bindProperty("/visible");
+    let events = 0;
+    binding.attachChange(() => {
+      events++;
+      (model.getData() as { count: number }).count = (binding.getValue() as unknown[]).length;
+      model.refresh();
+    });
+    binding.initialize();
+    events = 0;
+    (model.getData() as { items: { v: number }[] }).items[0].v = 0;
+    model.refresh();
+    assert.strictEqual(events, 1, "one event for the change");
+    assert.strictEqual(model.getProperty("/count"), 1);
+    model.refresh();
+    model.checkUpdate();
+    assert.strictEqual(events, 1, "none for a refresh without one");
+    model.destroy();
+  });
 });
