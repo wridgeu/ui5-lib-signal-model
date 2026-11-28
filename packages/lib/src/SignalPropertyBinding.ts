@@ -4,7 +4,7 @@ import type Context from "sap/ui/model/Context";
 import deepEqual from "sap/base/util/deepEqual";
 import { Signal } from "signal-polyfill";
 import type SignalModel from "./SignalModel";
-import { scheduleFlush, cancelFlush, teardownWatcher } from "./FlushQueue";
+import { scheduleFlush, cancelFlush, isQueued, teardownWatcher } from "./FlushQueue";
 
 // Runtime properties/methods not exposed by @openui5/types.
 // setValue and initialize are @ui5-protected on PropertyBinding and don't need casting.
@@ -40,6 +40,8 @@ export default class SignalPropertyBinding extends ClientPropertyBinding {
   private _subscribedPath: string | null = null;
   private _previousResolvedPath: string | undefined = undefined;
   private _isDirectSignal = false;
+  /** refresh() found an update queued for the binding: see checkUpdate() */
+  private _owed = false;
   /** The object written by setValue, while the model still has to tell of that write */
   private _shown: unknown = undefined;
 
@@ -56,7 +58,8 @@ export default class SignalPropertyBinding extends ClientPropertyBinding {
     this._shown = undefined;
     // The check covers what is queued for the binding. Left in place, it would be a second
     // event for an object, and a step back to a signal that lags an asynchronous write.
-    const queued = cancelFlush(this);
+    const queued = cancelFlush(this) || this._owed;
+    this._owed = false;
     const value = self._getValue();
     // Without a write that a signal has reported, the values are compared as in JSONModel.
     // With one, an object counts as changed: it stays the same object when something
@@ -195,8 +198,10 @@ export default class SignalPropertyBinding extends ClientPropertyBinding {
     // As JSONModel: a suspended binding does nothing unless forced
     if (this.isSuspended() && !forceUpdate) return;
     if (this._subscribedPath) {
+      // A write that is still to be told counts in the check below; what the signals find
+      // changed in the data does not, as the check compares that
+      this._owed = isQueued(this);
       this.oModel._syncSignals(this._subscribedPath);
-      // The check below covers this binding: a queued update would be a second event
       cancelFlush(this);
       this.watcher?.watch();
     }

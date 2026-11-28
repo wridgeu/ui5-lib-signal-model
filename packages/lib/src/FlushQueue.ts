@@ -113,7 +113,14 @@ function deliver(batch: typeof pendingUpdates): void {
  *   running, as the write of a change handler is delivered in JSONModel.
  */
 export function flushNow(inside = false): void {
-  if ((flushing.length === 0 || inside) && pendingUpdates.size > 0) flush();
+  if (flushing.length > 0) {
+    // shortcut: a chain of handler writes deeper than this is left to the microtask, as
+    // the stack would not hold much more. Raise it if a real chain is deeper.
+    if (!inside || flushing.length >= 100) return;
+    // What still waits in the flushes that are running: JSONModel's write checks all
+    for (const batch of flushing) deliver(batch);
+  }
+  if (pendingUpdates.size > 0) flush();
 }
 
 /** Whether an update is queued for the binding. */

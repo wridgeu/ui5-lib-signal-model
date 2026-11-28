@@ -334,7 +334,10 @@ QUnit.module("Configuration Modes", () => {
         binding.initialize();
       }
       model.setProperty("/a0", 7);
-      assert.strictEqual(model.getProperty("/a150"), 7, "all of the chain in the write");
+      assert.strictEqual(model.getProperty("/a90"), 7, "the chain in the write");
+      await Promise.resolve();
+      await Promise.resolve();
+      assert.strictEqual(model.getProperty("/a150"), 7, "and beyond 100 steps in microtasks");
 
       // From a handler that the microtask of a default model runs
       const other = new SignalModel({ x: 1 });
@@ -394,6 +397,43 @@ QUnit.module("Configuration Modes", () => {
       assert.strictEqual(events, 2, "one event for each object, none again from the batch");
       outer.destroy();
       inner.destroy();
+    },
+  );
+
+  QUnit.test(
+    "syncUpdates: a write in a handler also updates what waits from the outer write",
+    async (assert) => {
+      const run = (model: JSONModel | SignalModel<Record<string, unknown>>): unknown => {
+        const first = model.bindProperty("/a");
+        const second = model.bindProperty("/b");
+        let shown: unknown;
+        first.attachChange(() => {
+          model.setProperty("/y", 1);
+          shown = second.getValue();
+        });
+        second.attachChange(() => {});
+        first.initialize();
+        second.initialize();
+        model.setData({ a: 2, b: 2, y: 0 });
+        model.destroy();
+        return shown;
+      };
+      assert.strictEqual(run(new JSONModel({ a: 1, b: 1, y: 0 })), 2, "JSONModel");
+      assert.strictEqual(run(new SignalModel({ a: 1, b: 1, y: 0 }, { syncUpdates: true })), 2);
+
+      // A chain of handlers deeper than the stack holds goes on in microtasks
+      const model = new SignalModel<Record<string, unknown>>({ n: 0 }, { syncUpdates: true });
+      const binding = model.bindProperty("/n");
+      binding.attachChange(() => {
+        const n = binding.getValue() as number;
+        if (n < 800) model.setProperty("/n", n + 1);
+      });
+      binding.initialize();
+      model.setProperty("/n", 1);
+      assert.ok((model.getProperty("/n") as number) >= 100, "100 steps inside the write");
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      assert.deepEqual([model.getProperty("/n"), binding.getValue()], [800, 800], "then all of it");
+      model.destroy();
     },
   );
 });

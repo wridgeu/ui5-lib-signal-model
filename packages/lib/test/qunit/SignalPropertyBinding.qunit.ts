@@ -1817,4 +1817,57 @@ QUnit.module("SignalPropertyBinding", () => {
       return [events];
     });
   });
+
+  QUnit.test(
+    "an object binding hears of a merge when a handler refreshes meanwhile",
+    async (assert) => {
+      await inBoth(assert, 'true,1,{"x":3}', async (Model) => {
+        const data: Data = { a: 0, o: { x: 1 } };
+        const model = new Model(data);
+        const trigger = model.bindProperty("/a");
+        const object = model.bindProperty("/o");
+        let events = 0;
+        let seen = "";
+        trigger.attachChange(() => model.refresh());
+        trigger.initialize();
+        object.attachChange(() => {
+          events++;
+          seen = JSON.stringify(object.getValue());
+        });
+        object.initialize();
+        events = 0;
+        model.setData({ a: 1, o: { x: 2 } }, true);
+        await later(20);
+        const first = events > 0;
+        // The binding's own refresh() right after a merge
+        events = 0;
+        model.setData({ o: { x: 3 } }, true);
+        object.refresh();
+        await later(20);
+        model.destroy();
+        return [first, events, seen];
+      });
+    },
+  );
+
+  QUnit.test(
+    "observe: an asynchronous write to a new index is told in its timer",
+    async (assert) => {
+      await inBoth(assert, "1,2", async (Model) => {
+        const data: Data = { arr: [1] };
+        const model = new Model(data, true);
+        const list = model.bindList("/arr");
+        list.attachChange(() => {});
+        list.initialize();
+        model.setProperty("/arr/1", 2, undefined, true);
+        await Promise.resolve();
+        await Promise.resolve();
+        const shown = [list.getLength()];
+        await later(20);
+        shown.push(list.getLength());
+        model.destroy();
+        return shown;
+      });
+    },
+  );
 });

@@ -99,7 +99,7 @@ With this option a write of the model updates the bindings before it returns, as
 
 What it costs: writes are no longer collected. A loop of 1,000 writes to a path updates its bindings 1,000 times and runs a computed that reads it as often, where the default does both once. A write still reaches only the bindings at, above and below its path, not every binding of the model.
 
-What stays as described on this page: the order of change events among the bindings of one write (a control that rebuilds its items on one event and reads a text on another, like `sap.m.ComboBox`, can show another text for its selected item after a merge), and an error of a formatter or change handler, which is logged and not thrown out of `setProperty`. The updates queued for other SignalModels are delivered along.
+What stays as described on this page: the order of change events among the bindings of one write (a control that rebuilds its items on one event and reads a text on another, like `sap.m.ComboBox`, can show another text for its selected item after a merge), and an error of a formatter or change handler, which is logged and not thrown out of `setProperty`. An asynchronous write that a change handler makes reaches the other bindings in its timer; in JSONModel those that are checked after that handler show it at once. A chain of change handlers that write is followed inside the write for 100 steps and in microtasks from there. The updates queued for other SignalModels are delivered along.
 
 ## Change events for objects
 
@@ -191,7 +191,7 @@ With the `observe` option (JSONModel's `bObserve`) both models put getters and s
 
 A key added by a direct assignment and a `push` are not observed in either model; call `refresh()` after those.
 
-An asynchronous `setProperty`, which is what a control writes with, tells the bindings like a synchronous one when the data is observed: in the microtask, or inside the write with `syncUpdates`. JSONModel's observed setter checks all bindings inside the write there.
+An asynchronous `setProperty`, which is what a control writes with, tells the bindings like a synchronous one when the property is observed (a key that the write creates is told in the timer, as in JSONModel): in the microtask, or inside the write with `syncUpdates`. JSONModel's observed setter checks all bindings inside the write there.
 
 ## Not an instance of JSONModel
 

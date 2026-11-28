@@ -677,9 +677,6 @@ export default class SignalModel<T extends object = Record<string, unknown>> ext
   setProperty(path: string, value: unknown, context?: Context, asyncUpdate?: boolean): boolean;
   setProperty(path: string, value: unknown, context?: Context, asyncUpdate?: boolean): boolean {
     this._writes++;
-    // The setter of observed data checks the bindings at once, in JSONModel also for an
-    // asynchronous write
-    if (this.observe) asyncUpdate = false;
     const resolvedPath = this._resolvePath(path, context);
     if (!resolvedPath) {
       return false;
@@ -737,6 +734,11 @@ export default class SignalModel<T extends object = Record<string, unknown>> ext
       // Objects that autoCreatePaths created on the way are there
       this._told();
       return false;
+    }
+    // The setter of observed data checks the bindings at once, in JSONModel also for an
+    // asynchronous write. A key that is new has no setter yet.
+    if (asyncUpdate && this.observe && Object.getOwnPropertyDescriptor(parent, propertyName)?.set) {
+      asyncUpdate = false;
     }
     // Only a write that takes place tells the asynchronous writes so far
     if (!asyncUpdate) this._syncPending();
@@ -1131,9 +1133,10 @@ export default class SignalModel<T extends object = Record<string, unknown>> ext
       }
       // Every binding checks below, so what is queued for one is dropped: the update of a
       // computed, which notifies its watchers itself, and those of a flush that is running
-      // when a change handler has called this
+      // when a change handler has called this. A property binding takes its own in its
+      // check: for an object it is the only sign of a write below it.
       for (const binding of asInternal(this).getBindings()) {
-        cancelFlush(binding);
+        if (!(binding instanceof SignalPropertyBinding)) cancelFlush(binding);
         binding.watcher?.watch();
       }
     }
