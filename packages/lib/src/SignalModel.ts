@@ -163,6 +163,13 @@ export default class SignalModel<T extends object = Record<string, unknown>> ext
   private autoCreatePaths: boolean;
   private strictLeafCheck: boolean;
   private syncUpdates: boolean;
+  /**
+   * Whether no subclass has overridden how the model reads: only then may a binding take
+   * the value of a signal for what getProperty() returns.
+   *
+   * @internal
+   */
+  _plainReads: boolean;
   private observe: boolean;
   private _importChain: Promise<void> = Promise.resolve();
   private _abortController: AbortController | null = new AbortController();
@@ -187,7 +194,10 @@ export default class SignalModel<T extends object = Record<string, unknown>> ext
     this.autoCreatePaths = settings.autoCreatePaths ?? false;
     this.strictLeafCheck = settings.strictLeafCheck ?? false;
     this.observe = settings.observe ?? false;
-    this.syncUpdates = settings.syncUpdates ?? false;
+    this.syncUpdates = false;
+    this._plainReads =
+      this.getProperty === SignalModel.prototype.getProperty &&
+      this._getObject === SignalModel.prototype._getObject;
 
     if (typeof dataOrUrl === "string") {
       this.oData = {} as T;
@@ -198,6 +208,8 @@ export default class SignalModel<T extends object = Record<string, unknown>> ext
       // setData() sees the first data too
       if (dataOrUrl && typeof dataOrUrl === "object") this.setData(dataOrUrl);
     }
+    // Only now: the first data has no bindings to tell, and those of other models can wait
+    this.syncUpdates = settings.syncUpdates ?? false;
   }
 
   /** An assignment by the model itself: the setter of observed data must not check. */
@@ -1711,8 +1723,8 @@ export default class SignalModel<T extends object = Record<string, unknown>> ext
         Array.isArray(newValue) &&
         // shortcut: the copy below walks the length, which for an array with one entry
         // far out is most of it holes; such an array is merged in place by its keys
-        oldValue.length <= 10_000 &&
-        newValue.length <= 10_000 &&
+        oldValue.length <= 1_000_000 &&
+        newValue.length <= 1_000_000 &&
         !oldValue.some((item) => item !== null && typeof item === "object") &&
         // An array that holds more than its elements is merged in place, key by key
         !hasNamedKeys(oldValue) &&

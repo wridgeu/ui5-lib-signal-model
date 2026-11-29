@@ -255,11 +255,11 @@ export function flushNow(model?: unknown): void {
 
 /**
  * Whether bindings are being told right now, so that the write of a control reaches those
- * that are told after it. Not in a long chain of such writes: there each goes to its
- * timer, as in JSONModel, which gets through a chain of any length that way.
+ * that are told after it. Not at the end of a chain that is about to be stopped: there
+ * each goes to its timer, as in JSONModel, which gets through a chain of any length that way.
  */
 export function isFlushing(): boolean {
-  return running !== undefined && chain < 1000;
+  return running !== undefined && chain < 9000;
 }
 
 /** Whether an update is queued for the binding. */

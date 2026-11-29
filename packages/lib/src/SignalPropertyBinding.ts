@@ -233,7 +233,9 @@ export default class SignalPropertyBinding extends ClientPropertyBinding {
     const self = asInternal(this);
     const propName = self.sPath.substring(self.sPath.lastIndexOf("/") + 1);
     this._isDirectSignal =
-      propName !== "__name__" && this.oModel._getExactSignal(resolvedPath) === signal;
+      propName !== "__name__" &&
+      this.oModel._plainReads &&
+      this.oModel._getExactSignal(resolvedPath) === signal;
 
     // The model tells the bindings on a state signal itself; only a computed needs a watcher
     if (!(signal instanceof Signal.State)) {

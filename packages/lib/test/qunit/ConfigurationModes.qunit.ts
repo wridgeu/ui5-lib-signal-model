@@ -831,4 +831,35 @@ QUnit.module("Configuration Modes", () => {
       model.destroy();
     }
   });
+
+  QUnit.test(
+    "syncUpdates: 1,500 controls that each write the next one, inside the write",
+    (assert) => {
+      const rows = Array.from({ length: 1500 }, () => ({ v: "" }));
+      const model = new SignalModel({ rows }, { syncUpdates: true });
+      const writers = rows.map((_row, i) => model.bindProperty(`/rows/${i}/v`));
+      writers.forEach((writer, i) => {
+        writer.initialize();
+        const listener = model.bindProperty(`/rows/${i}/v`);
+        listener.attachChange(() => writers[i + 1]?.setValue(listener.getValue()));
+        listener.initialize();
+      });
+      model.setProperty("/rows/0/v", "t1");
+      assert.strictEqual(model.getProperty("/rows/1499/v"), "t1");
+      model.destroy();
+    },
+  );
+
+  QUnit.test("syncUpdates: a new model with data does not tell what waits in others", (assert) => {
+    const other = new SignalModel({ a: 1 });
+    const binding = other.bindProperty("/a");
+    let told = 0;
+    binding.attachChange(() => told++);
+    binding.initialize();
+    told = 0;
+    other.setProperty("/a", 2);
+    new SignalModel({ b: 1 }, { syncUpdates: true }).destroy();
+    assert.strictEqual(told, 0);
+    other.destroy();
+  });
 });

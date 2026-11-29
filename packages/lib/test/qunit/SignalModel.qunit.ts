@@ -1590,5 +1590,28 @@ QUnit.module(
       );
       model.destroy();
     });
+
+    QUnit.test(
+      "bindings read through a subclass's getProperty() at every update",
+      async (assert) => {
+        const seen: unknown[] = [];
+        for (const Model of [JSONModel, SignalModel]) {
+          class Upper extends (Model as typeof JSONModel) {
+            getProperty(path: string, context?: object): unknown {
+              const value: unknown = super.getProperty(path, context as undefined);
+              return typeof value === "string" ? value.toUpperCase() : value;
+            }
+          }
+          const model = new Upper({ name: "bolt" });
+          const binding = model.bindProperty("/name");
+          binding.attachChange(() => seen.push(binding.getValue()));
+          binding.initialize();
+          model.setProperty("/name", "gear");
+          await new Promise((resolve) => setTimeout(resolve, 0));
+          model.destroy();
+        }
+        assert.deepEqual(seen, ["BOLT", "GEAR", "BOLT", "GEAR"], "JSONModel, SignalModel");
+      },
+    );
   },
 );

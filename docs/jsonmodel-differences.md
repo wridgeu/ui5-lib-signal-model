@@ -2,17 +2,18 @@
 
 SignalModel is meant as a drop-in replacement for `sap.ui.model.json.JSONModel`. Nine differences remain on purpose. Each is listed here with what to do about it. The Comparison page of the demo app (`npm start`) shows the first five live, next to a JSONModel.
 
-| Difference                                                                                        | Who notices                                                                                                                 |
-| ------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------- |
-| [A merge works on the data in place](#a-merge-works-on-the-data-in-place)                         | Code that keeps a reference to `getData()` or to an object it passed in, or changes data directly before a merge            |
-| [Bindings update in a microtask](#bindings-update-in-a-microtask)                                 | Code that reads or sets a control right after a write, or catches a formatter's error around `setProperty`                  |
-| [Change events for objects](#change-events-for-objects)                                           | Change handlers and formatters on a binding to an object or array                                                           |
-| [Change events of list bindings around a merge](#change-events-of-list-bindings-around-a-merge)   | List bindings that use the row object itself as change detection key                                                        |
-| [Data changed without the model needs `refresh()`](#data-changed-without-the-model-needs-refresh) | Code that changes `getData()` directly and relies on a later write to update the bindings                                   |
-| [`loadData` uses `fetch`](#loaddata-uses-fetch)                                                   | Tests and apps that intercept an asynchronous load with `MockServer` or a fake `XMLHttpRequest`, or configure `jQuery.ajax` |
-| [A write into a prototype is refused](#a-write-into-a-prototype-is-refused)                       | Nobody on purpose: JSONModel changes `Object.prototype` there                                                               |
-| [`observe` covers more](#observe-covers-more)                                                     | Nobody on purpose: JSONModel loses updates or throws there                                                                  |
-| [Not an instance of JSONModel](#not-an-instance-of-jsonmodel)                                     | Code that checks `instanceof JSONModel` or `isA("sap.ui.model.json.JSONModel")`                                             |
+| Difference                                                                                        | Who notices                                                                                                                                     |
+| ------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
+| [A merge works on the data in place](#a-merge-works-on-the-data-in-place)                         | Code that keeps a reference to `getData()` or to an object it passed in, or changes data directly before a merge                                |
+| [Bindings update in a microtask](#bindings-update-in-a-microtask)                                 | Code that reads or sets a control right after a write, or catches a formatter's error around `setProperty`                                      |
+| [Change events for objects](#change-events-for-objects)                                           | Change handlers and formatters on a binding to an object or array                                                                               |
+| [Change events of list bindings around a merge](#change-events-of-list-bindings-around-a-merge)   | List bindings that use the row object itself as change detection key                                                                            |
+| [Data changed without the model needs `refresh()`](#data-changed-without-the-model-needs-refresh) | Code that changes `getData()` directly and relies on a later write to update the bindings                                                       |
+| [`loadData` uses `fetch`](#loaddata-uses-fetch)                                                   | Tests and apps that intercept an asynchronous load with `MockServer` or a fake `XMLHttpRequest`, or configure `jQuery.ajax`                     |
+| [A write into a prototype is refused](#a-write-into-a-prototype-is-refused)                       | Nobody on purpose: JSONModel changes `Object.prototype` there                                                                                   |
+| [`observe` covers more](#observe-covers-more)                                                     | Nobody on purpose: JSONModel loses updates or throws there                                                                                      |
+| [Not an instance of JSONModel](#not-an-instance-of-jsonmodel)                                     | Code that checks `instanceof JSONModel` or `isA("sap.ui.model.json.JSONModel")`                                                                 |
+| [Subclasses](#subclasses)                                                                         | A subclass that overrides how the model reads, uses one of its field names, or relies on any second constructor argument switching on `observe` |
 
 ## How parity is tested
 
@@ -24,7 +25,7 @@ After `setData(data, true)` or `mergeProperty` the data equals JSONModel's: same
 
 - `getData()` returns the same object as before the merge.
 - An object you passed to `setData` or `setProperty` earlier is merged into.
-- An array of plain values is the exception: when a merge from above changes it, the model stores a new array, as JSONModel does (`mergeProperty` at the array itself changes that array, and so does a merge of an array that holds more than its elements, like a `total` set on it, or of one longer than 10,000). A control holds the array it wrote (the selected keys of a `sap.m.MultiComboBox`) and would take a changed one for its old value.
+- An array of plain values is the exception: when a merge from above changes it, the model stores a new array, as JSONModel does (`mergeProperty` at the array itself changes that array, and so does a merge of an array that holds more than its elements, like a `total` set on it, or of one longer than a million). A control holds the array it wrote (the selected keys of a `sap.m.MultiComboBox`) and would take a changed one for its old value.
 - Data that cannot be changed in place is rebuilt, as JSONModel does with all data: a class instance as root, or a frozen object. `setData(data, true)` finds a frozen object anywhere in the data when it looks for `undefined`; `mergeProperty` rebuilds only when it has to write to one. `getData()` is a new object then, and every binding checks its value, so bindings on objects fire.
 - SignalModel looks for `undefined` only when something was written through the model that can hold it (new data, an object, `undefined`, a `length`) or after `refresh()`. JSONModel passes over all data on every merge (about 18 ms for 20,000 rows), SignalModel only when it has to (about 1 ms then, about 30 µs otherwise). `mergeProperty` looks only below its path and cannot clear that state for the whole model, so it passes over the data below its path on each call until a `setData(data, true)` has run. So a key holding `undefined` that you assigned to `getData()` directly survives a merge until `refresh()` is called.
 
@@ -88,7 +89,7 @@ The same holds for what a handler reads after its write: a control bound to the 
 
 **What to do.** Write the dependent values in one handler, in the order they should win, and let no other change handler write one of them (its write comes later and wins), or create the model with `syncUpdates`: handlers then run in JSONModel's order.
 
-Handlers that answer every update with a write never come to an end. With synchronous writes JSONModel overflows the stack there, after about a thousand of them. SignalModel stops when the chain of updates, each caused by the handler of the one before, is 10,000 long: it logs an error and drops the updates that are still queued. A handler that writes a lot, like one that loops over all rows, is no such chain.
+Handlers that answer every update with a write never come to an end. With synchronous writes JSONModel overflows the stack there, after about a thousand of them. SignalModel stops when the chain of updates, each caused by the handler of the one before, is 10,000 long: it logs an error and drops the updates that are still queued. A handler that writes a lot, like one that loops over all rows, is no such chain. Controls that write their value back count as well: from 9,000 on, the write of a control is told in a timer, as JSONModel tells it, and no longer in the round that is running.
 
 ### A control setter right after a model write
 
@@ -238,4 +239,12 @@ An asynchronous `setProperty`, which is what a control writes with, tells the bi
 
 ## Not an instance of JSONModel
 
-SignalModel extends `sap.ui.model.ClientModel`, the base class of JSONModel, and its bindings extend the client bindings. `model instanceof JSONModel` and `model.isA("sap.ui.model.json.JSONModel")` are therefore `false`, and so are the same checks for `JSONListBinding` and the other JSON bindings. Code that asks for the type takes its other branch; in SAPUI5 the SmartField does, to choose its control factory. Ask for `sap.ui.model.ClientModel`, or for the method you need.
+SignalModel extends `sap.ui.model.ClientModel`, the base class of JSONModel, and its bindings extend the client bindings. `model instanceof JSONModel` and `model.isA("sap.ui.model.json.JSONModel")` are therefore `false`, and so are the same checks for `JSONListBinding` and the other JSON bindings. Code that asks for the type takes its other branch; in SAPUI5 the SmartField does, to choose its control factory. Two rules of the Support Assistant ask that way as well and stay silent: the check of binding paths and the one for the type of a `sap.m.DatePicker` value. Ask for `sap.ui.model.ClientModel`, or for the method you need.
+
+## Subclasses
+
+A subclass works as one of JSONModel does: the constructor passes its data to `setData()`, and overrides of `setData`, `setProperty`, `loadData`, the `bind…` methods, `refresh` and `destroy` are called in the same places. Three things differ:
+
+- **Reads.** A model whose subclass overrides `getProperty()` or `_getObject()` is read through them by its property bindings at every update, as in JSONModel. Other overrides are not consulted on a write: a `checkUpdate()` of the model or of a binding subclass runs only for `refresh()`, and a `_getValue()` of a property binding subclass is skipped when a write reports its value.
+- **Names.** The model keeps its own state in the fields `registry`, `observe`, `syncUpdates`, `autoCreatePaths` and `strictLeafCheck`, and in fields that start with an underscore. A subclass that defines a member of one of these names breaks the model. JSONModel uses none of them.
+- **The second constructor argument.** JSONModel takes anything truthy there for `bObserve`. SignalModel observes for `true` or `{ observe: true }` and reads any other object as its options. A model declared in the manifest with a `uri` and a `settings` object is created that way: with JSONModel it observes its data, here it does not unless the settings say so.

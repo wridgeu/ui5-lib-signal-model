@@ -337,6 +337,7 @@ The same operations run against both models in a randomized test, and UI5's own 
 - **A write into a prototype is refused.** `setProperty("/__proto__/x", 1)` returns `false`; JSONModel writes to `Object.prototype`.
 - **The `observe` option covers more.** A key created by `setProperty` is observed, a filled array hole stays visible, and data that refers to itself works. JSONModel loses updates or throws in these cases.
 - **It is not an instance of JSONModel.** SignalModel extends `ClientModel`, so `model instanceof JSONModel` and `isA("sap.ui.model.json.JSONModel")` are `false`.
+- **The second constructor argument is `true` or an options object.** JSONModel observes for anything truthy, also for a `settings` object next to a `uri` in the manifest; here that needs `observe: true`. A subclass must not use the names of the model's own fields (`registry`, `observe`, `syncUpdates`, `autoCreatePaths`, `strictLeafCheck`).
 
 Details, the reason for each and what to do about it: [Differences from JSONModel](https://github.com/wridgeu/ui5-lib-signal-model/blob/main/docs/jsonmodel-differences.md).
 
