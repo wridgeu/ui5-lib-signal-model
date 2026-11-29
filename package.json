@@ -30,6 +30,8 @@
     "test:qunit": "node ./scripts/run-with-server.mjs --ready-url http://localhost:8080 --server-script start:lib --test-script wdio:qunit",
     "wdio:ui5": "node scripts/run-ui5-tests.mjs",
     "test:ui5": "node ./scripts/run-with-server.mjs --ready-url http://localhost:8080 --server-script start:lib --test-script wdio:ui5",
+    "wdio:fuzz": "node scripts/run-fuzz.mjs",
+    "fuzz": "node ./scripts/run-with-server.mjs --ready-url http://localhost:8080 --server-script start:lib --test-script wdio:fuzz",
     "commitlint": "commitlint --last",
     "prepare": "husky"
   },

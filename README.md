@@ -89,6 +89,7 @@ npm run start:bench # benchmark page
 npm test            # everything below
 npm run test:qunit  # QUnit via WDIO + headless Chrome
 npm run test:ui5    # UI5's own JSONModel tests against SignalModel (downloads them from GitHub)
+npm run fuzz        # the parity fuzz with 800 seeds instead of 8 (about 25 minutes; FUZZ_FROM, FUZZ_COUNT)
 ```
 
 ### Quality checks

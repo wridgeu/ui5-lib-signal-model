@@ -1,0 +1,63 @@
+/**
+ * The deep run of the parity fuzz (packages/lib/test/qunit/ParityFuzz.qunit.ts) in
+ * headless Chrome, against a dev server on http://localhost:8080. `npm run test:qunit`
+ * runs 8 seeds; this runs many, a block per page load.
+ *
+ * FUZZ_FROM (default 1), FUZZ_COUNT (default 800): the seeds to run.
+ */
+import { remote } from "webdriverio";
+
+const first = Number(process.env.FUZZ_FROM || 1);
+const total = Number(process.env.FUZZ_COUNT || 800);
+const BLOCK = 100;
+// A block takes about three minutes on a laptop
+const MINUTES_PER_BLOCK = 15;
+
+const browser = await remote({
+  logLevel: "silent",
+  capabilities: { browserName: "chrome", "goog:chromeOptions": { args: ["--headless"] } },
+});
+
+let failed = false;
+try {
+  for (let from = first; from < first + total; from += BLOCK) {
+    const count = Math.min(BLOCK, first + total - from);
+    await browser.url(
+      `http://localhost:8080/test-resources/ui5/model/signal/qunit/testsuite.qunit.html?filter=random%20operations&fuzzFrom=${from}&fuzzCount=${count}`,
+    );
+    let state;
+    for (let i = 0; i < MINUTES_PER_BLOCK * 30; i++) {
+      state = await browser.execute(() => ({
+        result: document.getElementById("qunit-testresult")?.textContent ?? "",
+        fails: [...document.querySelectorAll("#qunit-tests > li.fail")].map(
+          (test) =>
+            `${test.querySelector(".test-name")?.textContent}\n${
+              (
+                test.querySelector(".test-actual pre") ??
+                test.querySelector("li.fail .test-message")
+              )?.textContent ?? ""
+            }`,
+        ),
+      }));
+      if (state.result.includes("completed")) break;
+      await new Promise((resolve) => setTimeout(resolve, 2000));
+    }
+    const done = /(\d+) tests completed.*?(\d+) failed/.exec(state.result);
+    if (!done) {
+      console.error(`Seeds ${from} to ${from + count - 1}: not finished. ${state.result}`);
+      failed = true;
+    } else if (done[1] === "0") {
+      console.error(`Seeds ${from} to ${from + count - 1}: no test ran`);
+      failed = true;
+    } else {
+      console.log(`Seeds ${from} to ${from + count - 1}: ${done[1]} runs, ${done[2]} failed`);
+    }
+    for (const fail of state.fails) {
+      console.error(fail);
+      failed = true;
+    }
+  }
+} finally {
+  await browser.deleteSession();
+}
+process.exit(failed ? 1 : 0);
