@@ -59,6 +59,14 @@ function depthOf(path: string): number {
   return depth;
 }
 
+/** Whether an array holds more than its elements, like a `total` set on it. */
+function hasNamedKeys(array: unknown[]): boolean {
+  for (const key in array) {
+    if (String(Number(key)) !== key) return true;
+  }
+  return false;
+}
+
 /** Thrown by a merge for data that refuses a write (frozen, for example): it then rebuilds the data. */
 class NotWritable extends Error {}
 
@@ -806,9 +814,7 @@ export default class SignalModel<T extends object = Record<string, unknown>> ext
 
   /** With the `syncUpdates` option, the bindings are updated before the write returns. */
   private _told(): void {
-    // Also while the bindings are told: the write of a change handler is delivered before
-    // it returns, as in JSONModel, so that handlers run in the order they do there
-    if (this.syncUpdates || isFlushing()) flushNow(true);
+    if (this.syncUpdates) flushNow(this);
   }
 
   private _bulkSyncTimer: ReturnType<typeof setTimeout> | null = null;
@@ -1701,21 +1707,21 @@ export default class SignalModel<T extends object = Record<string, unknown>> ext
       if (
         Array.isArray(oldValue) &&
         Array.isArray(newValue) &&
-        !oldValue.some((item) => item !== null && typeof item === "object")
+        !oldValue.some((item) => item !== null && typeof item === "object") &&
+        // An array that holds more than its elements is merged in place, key by key
+        !hasNamedKeys(oldValue) &&
+        !hasNamedKeys(newValue)
       ) {
         const merged: unknown[] = oldValue.slice();
-        const byKey = merged as unknown as Record<string, unknown>;
-        // What an array holds besides its elements, as JSONModel's merge copies it
-        for (const name in oldValue) {
-          if (!(name in merged)) byKey[name] = oldValue[name];
+        newValue.forEach((item, index) => {
+          if (item !== undefined) merged[index] = item;
+        });
+        if (
+          merged.length === oldValue.length &&
+          merged.every((item, index) => Object.is(item, oldValue[index]))
+        ) {
+          continue;
         }
-        let differs = false;
-        for (const name in newValue) {
-          if (newValue[name] === undefined || name === "__proto__") continue;
-          differs ||= !Object.is(byKey[name], newValue[name]);
-          byKey[name] = newValue[name];
-        }
-        if (!differs) continue;
         newValue = merged;
         replaced = true;
       }

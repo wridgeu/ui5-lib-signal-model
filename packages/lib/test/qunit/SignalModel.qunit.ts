@@ -1532,16 +1532,22 @@ QUnit.module(
       (assert) => {
         const results: unknown[][] = [];
         for (const Model of [JSONModel, SignalModel]) {
-          const tags = Object.assign(["x", "y"], { total: 2 });
+          const tags = Object.assign(["x", "y"], { total: 2, meta: { page: 1, size: 20 } });
           const model = new Model({ tags, plain: ["x"] } as Record<string, unknown>);
-          model.setData({ tags: ["z"], plain: Object.assign(["x"], { total: 3 }) }, true);
-          const merged = model.getProperty("/tags") as string[] & { total: number };
+          model.setData(
+            {
+              tags: Object.assign(["z"], { meta: { page: 2 } }),
+              plain: Object.assign(["x"], { total: 3 }),
+            },
+            true,
+          );
+          const merged = model.getProperty("/tags") as string[] & { total: number; meta: object };
           const plain = model.getProperty("/plain") as string[] & { total: number };
-          results.push([[...merged], merged.total, plain.total]);
+          results.push([[...merged], merged.total, merged.meta, plain.total]);
           model.destroy();
         }
         assert.deepEqual(results[1], results[0], "as JSONModel");
-        assert.deepEqual(results[1], [["z", "y"], 2, 3]);
+        assert.deepEqual(results[1], [["z", "y"], 2, { page: 2, size: 20 }, 3]);
       },
     );
   },

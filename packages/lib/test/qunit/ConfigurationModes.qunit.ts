@@ -658,33 +658,83 @@ QUnit.module("Configuration Modes", () => {
     },
   );
 
-  QUnit.test("handlers that write run in JSONModel's order", async (assert) => {
-    const ends: unknown[] = [];
-    for (const model of [
-      new JSONModel({ region: "", town: "", step: 0 }),
-      new SignalModel({ region: "", town: "", step: 0 }),
-      new SignalModel({ region: "", town: "", step: 0 }, { syncUpdates: true }),
-    ]) {
-      let armed = false;
-      const region = model.bindProperty("/region");
-      region.attachChange(() => {
-        if (!armed) return;
-        model.setProperty("/town", "paris");
-        // After the handler of the town, as the write above has told it
-        model.setProperty("/step", 2);
-      });
-      region.initialize();
-      const town = model.bindProperty("/town");
-      town.attachChange(() => {
-        if (armed) model.setProperty("/step", 3);
-      });
-      town.initialize();
-      armed = true;
-      model.setProperty("/region", "idf");
-      await new Promise((resolve) => setTimeout(resolve, 20));
-      ends.push(model.getProperty("/step"));
-      model.destroy();
-    }
-    assert.deepEqual(ends, [2, 2, 2], "JSONModel, default, syncUpdates");
+  QUnit.test(
+    "a handler that writes: told after it by default, inside the write with syncUpdates",
+    async (assert) => {
+      const ends: unknown[] = [];
+      for (const model of [
+        new JSONModel({ region: "", town: "", step: 0 }),
+        new SignalModel({ region: "", town: "", step: 0 }),
+        new SignalModel({ region: "", town: "", step: 0 }, { syncUpdates: true }),
+      ]) {
+        let armed = false;
+        const region = model.bindProperty("/region");
+        region.attachChange(() => {
+          if (!armed) return;
+          model.setProperty("/town", "paris");
+          // In JSONModel after the handler of the town, as the write above has told it
+          model.setProperty("/step", 2);
+        });
+        region.initialize();
+        const town = model.bindProperty("/town");
+        town.attachChange(() => {
+          if (armed) model.setProperty("/step", 3);
+        });
+        town.initialize();
+        armed = true;
+        model.setProperty("/region", "idf");
+        await new Promise((resolve) => setTimeout(resolve, 20));
+        ends.push(model.getProperty("/step"));
+        model.destroy();
+      }
+      assert.deepEqual(ends, [2, 3, 2], "JSONModel, default (documented), syncUpdates");
+    },
+  );
+
+  QUnit.test(
+    "syncUpdates: a handler's write tells its own model, not what waits in others",
+    (assert) => {
+      const ends: unknown[] = [];
+      for (const Model of [JSONModel, SignalModel]) {
+        const options = Model === SignalModel ? { syncUpdates: true } : undefined;
+        const data = new (Model as typeof SignalModel)({ rows: 0, sel: 0, total: 5 }, options);
+        const view = new (Model as typeof SignalModel)({ busy: false }, options);
+        let armed = false;
+        const rows = data.bindProperty("/rows");
+        rows.attachChange(() => {
+          if (!armed) return;
+          // The binding of the selection waits: it is not told by a write to the other model
+          view.setProperty("/busy", true);
+          data.setProperty("/total", 0);
+        });
+        rows.initialize();
+        const sel = data.bindProperty("/sel");
+        sel.attachChange(() => {
+          if (armed) data.setProperty("/total", (data.getProperty("/total") as number) + 1);
+        });
+        sel.initialize();
+        armed = true;
+        data.setData({ rows: 1, sel: 1, total: 5 });
+        ends.push(data.getProperty("/total"));
+        data.destroy();
+        view.destroy();
+      }
+      assert.deepEqual(ends, [1, 1], "JSONModel, syncUpdates");
+    },
+  );
+
+  QUnit.test("handlers that never stop writing are stopped", async (assert) => {
+    const model = new SignalModel<Record<string, unknown>>({ n: 0 });
+    const binding = model.bindProperty("/n");
+    binding.attachChange(() => model.setProperty("/n", (model.getProperty("/n") as number) + 1));
+    binding.initialize();
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    const stopped = model.getProperty("/n") as number;
+    assert.ok(stopped >= 100_000, "after 100,000 rounds");
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    model.setProperty("/n", -5);
+    await Promise.resolve();
+    assert.ok((model.getProperty("/n") as number) > -5, "the binding is told of the next write");
+    model.destroy();
   });
 });

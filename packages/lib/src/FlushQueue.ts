@@ -37,6 +37,8 @@ let flushScheduled = false;
 let running: typeof pendingUpdates | undefined;
 const lines = new Map<unknown, FlushableBinding[]>();
 let turns: unknown[] = [];
+/** How often the running batch has taken in what was queued */
+let rounds = 0;
 /** How deep flushNow() is nested in deliveries of its own */
 let nested = 0;
 
@@ -80,9 +82,23 @@ const place = (binding: FlushableBinding): number => binding._order ?? 0;
  * it: a sap.m.MultiComboBox that hears of its items before its selected keys, or before
  * the keys a handler has just set, writes the old keys back.
  */
-function absorb(batch: typeof pendingUpdates): void {
+function absorb(batch: typeof pendingUpdates): Set<unknown> {
   const fresh = new Set<FlushableBinding[]>();
   const written = new Set<unknown>();
+  // Handlers that answer every update with a write never come to an end. JSONModel
+  // overflows the stack there; a loop would freeze the page without a word.
+  if (++rounds > 100_000) {
+    if (rounds === 100_001) {
+      Log.error(
+        "SignalModel: change handlers keep writing, the updates they queue are dropped",
+        undefined,
+        "ui5.model.signal.FlushQueue",
+      );
+    }
+    for (const b of pendingUpdates.keys()) b.watcher?.watch();
+    pendingUpdates.clear();
+    return written;
+  }
   for (const [b, s] of pendingUpdates) {
     const model = b.getModel?.();
     written.add(model);
@@ -114,12 +130,19 @@ function absorb(batch: typeof pendingUpdates): void {
   const first = turns.length;
   for (const model of written) turns.splice(first, 0, model);
   pendingUpdates.clear();
+  return written;
 }
 
-/** The next binding of the model whose turn it is */
-function next(): FlushableBinding | undefined {
+/**
+ * The next binding of the model whose turn it is.
+ *
+ * @param only - Inside a write: the models written to since, as JSONModel's write checks
+ *   the bindings of its own model and leaves those of the others to the round that runs
+ */
+function next(only?: Set<unknown>): FlushableBinding | undefined {
   while (turns.length > 0) {
     const model = turns[turns.length - 1];
+    if (only && !only.has(model)) return undefined;
     const binding = lines.get(model)?.pop();
     if (binding) return binding;
     lines.delete(model);
@@ -130,6 +153,7 @@ function next(): FlushableBinding | undefined {
 
 function flush(): void {
   running = new Map();
+  rounds = 0;
   try {
     deliver(running);
   } finally {
@@ -139,11 +163,15 @@ function flush(): void {
   }
 }
 
-function deliver(batch: typeof pendingUpdates): void {
+function deliver(batch: typeof pendingUpdates, model?: unknown): void {
+  const only = model ? new Set<unknown>([model]) : undefined;
   for (;;) {
     // Also what the update before has queued: in this flush, not in the next
-    if (pendingUpdates.size > 0) absorb(batch);
-    const b = next();
+    if (pendingUpdates.size > 0) {
+      const written = absorb(batch);
+      if (only) for (const other of written) only.add(other);
+    }
+    const b = next(only);
     if (!b) return;
     // A binding destroyed or re-subscribed by an earlier update has been removed from the
     // batch by cancelFlush(): its queued signal is no longer the one it shows.
@@ -184,24 +212,24 @@ function deliver(batch: typeof pendingUpdates): void {
 }
 
 /**
- * Delivers the queued updates now, those of all models. Used before all bindings of a model
+ * Delivers the queued updates now. Used before all bindings of a model
  * check themselves (refresh), so that no update is delivered after that check. Does nothing
  * while a flush is running.
  *
- * @param inside - For a model that delivers inside its writes: also while a flush is
- *   running, as the write of a change handler is delivered in JSONModel.
+ * @param model - A model that delivers inside its writes: also while a flush is running,
+ *   as the write of a change handler is delivered in JSONModel, to its own bindings.
  */
-export function flushNow(inside = false): void {
+export function flushNow(model?: unknown): void {
   if (!running) {
     if (pendingUpdates.size > 0) flush();
     return;
   }
   // Every handler that writes adds a level, and the stack holds only so many: beyond this
   // depth a write returns, and its updates follow when the handlers above it return
-  if (!inside || nested >= 100) return;
+  if (!model || nested >= 500) return;
   nested++;
   try {
-    deliver(running);
+    deliver(running, model);
   } finally {
     nested--;
   }

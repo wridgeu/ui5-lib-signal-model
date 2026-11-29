@@ -314,7 +314,9 @@ All other APIs (`setData`, `getData`, `getProperty`, `bindProperty`, `bindList`,
 
 By default the bindings update in a microtask, once for all writes until then. In the task of a write a control therefore still shows the old value. Code that sets that old value on the control right after the write (`model.setProperty("/name", "Server"); input.setValue("Bob")` on an input that shows "Bob") writes nothing, because for the control nothing changes; with JSONModel "Bob" is written.
 
-Write to the model instead of the control where you can. Where you cannot, `syncUpdates` makes every write update the bindings before it returns, as JSONModel does:
+Change handlers that write are the other case: the handlers of what a handler writes run when it has returned, not in the middle of it as with JSONModel, so handlers that depend on each other's order can end with other data.
+
+Write to the model instead of the control where you can, and write dependent values in one handler. Where you cannot, or when you move an application with many such handlers, `syncUpdates` makes every write update the bindings before it returns, as JSONModel does:
 
 ```js
 const model = new SignalModel(data, { syncUpdates: true });
