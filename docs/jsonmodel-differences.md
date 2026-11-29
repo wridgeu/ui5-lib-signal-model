@@ -24,7 +24,7 @@ After `setData(data, true)` or `mergeProperty` the data equals JSONModel's: same
 
 - `getData()` returns the same object as before the merge.
 - An object you passed to `setData` or `setProperty` earlier is merged into.
-- An array of plain values is the exception: when a merge from above changes it, the model stores a new array, as JSONModel does (`mergeProperty` at the array itself changes that array, and so does a merge of an array that holds more than its elements, like a `total` set on it). A control holds the array it wrote (the selected keys of a `sap.m.MultiComboBox`) and would take a changed one for its old value.
+- An array of plain values is the exception: when a merge from above changes it, the model stores a new array, as JSONModel does (`mergeProperty` at the array itself changes that array, and so does a merge of an array that holds more than its elements, like a `total` set on it, or of one longer than 10,000). A control holds the array it wrote (the selected keys of a `sap.m.MultiComboBox`) and would take a changed one for its old value.
 - Data that cannot be changed in place is rebuilt, as JSONModel does with all data: a class instance as root, or a frozen object. `setData(data, true)` finds a frozen object anywhere in the data when it looks for `undefined`; `mergeProperty` rebuilds only when it has to write to one. `getData()` is a new object then, and every binding checks its value, so bindings on objects fire.
 - SignalModel looks for `undefined` only when something was written through the model that can hold it (new data, an object, `undefined`, a `length`) or after `refresh()`. JSONModel passes over all data on every merge (about 18 ms for 20,000 rows), SignalModel only when it has to (about 1 ms then, about 30 µs otherwise). `mergeProperty` looks only below its path and cannot clear that state for the whole model, so it passes over the data below its path on each call until a `setData(data, true)` has run. So a key holding `undefined` that you assigned to `getData()` directly survives a merge until `refresh()` is called.
 
@@ -63,7 +63,7 @@ One check for several writes can also end with another result. A sorted or filte
 
 A relative tree binding with filters applies them when its context changes. JSONModel's applies them at the next write to the model and shows no nodes until then.
 
-`loadData` is an exception to the microtask: the bindings are updated before `requestCompleted` fires, as with JSONModel.
+`loadData` is an exception to the microtask: the bindings are updated before `requestCompleted` fires, as with JSONModel. A synchronous `loadData` that a change handler calls is not: its bindings follow when that handler has returned.
 
 For the same reason an error in a formatter, sorter or filter does not come out of `setProperty`. JSONModel throws it there and skips the remaining bindings; SignalModel logs it and continues with the other bindings.
 
@@ -88,7 +88,7 @@ The same holds for what a handler reads after its write: a control bound to the 
 
 **What to do.** Write the dependent values in one handler, in the order they should win, and let no other change handler write one of them (its write comes later and wins), or create the model with `syncUpdates`: handlers then run in JSONModel's order.
 
-Handlers that answer every update with a write never come to an end. JSONModel overflows the stack there, after about a thousand of them. SignalModel stops when the chain of updates, each caused by the handler of the one before, is 10,000 long: it logs an error and drops the updates that are still queued. A handler that writes a lot, like one that loops over all rows, is no such chain.
+Handlers that answer every update with a write never come to an end. With synchronous writes JSONModel overflows the stack there, after about a thousand of them. SignalModel stops when the chain of updates, each caused by the handler of the one before, is 10,000 long: it logs an error and drops the updates that are still queued. A handler that writes a lot, like one that loops over all rows, is no such chain.
 
 ### A control setter right after a model write
 
@@ -108,7 +108,7 @@ This holds for every bound property of a control: `CheckBox.setSelected`, `Selec
 
 **What to do.** Write the value to the model: `model.setProperty("/name", "Bob")` is the last write in both models. Where the code has to go through the control, wait for the bindings first (`await Promise.resolve()`), or create the model with `syncUpdates`.
 
-The same holds where the control acts by itself between two model writes of one task. A `sap.ui.table.Table` with a bound `selectedIndex` clears its selection when its rows change and writes `-1`:
+The same holds where the control acts by itself between two model writes of one task. A `sap.ui.table.Table` with a bound `selectedIndex` clears its selection when the number of its rows changes and writes `-1`:
 
 ```js
 model.setProperty("/rows", newRows);

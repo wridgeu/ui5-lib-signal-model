@@ -193,9 +193,10 @@ export default class SignalModel<T extends object = Record<string, unknown>> ext
       this.oData = {} as T;
       this.loadData(dataOrUrl);
     } else {
-      // As JSONModel: anything but an object is no data
-      this.oData = (dataOrUrl && typeof dataOrUrl === "object" ? dataOrUrl : {}) as T;
-      this._observeData(this.oData);
+      this.oData = {} as T;
+      // As JSONModel: anything but an object is no data, and a subclass that overrides
+      // setData() sees the first data too
+      if (dataOrUrl && typeof dataOrUrl === "object") this.setData(dataOrUrl);
     }
   }
 
@@ -1708,6 +1709,10 @@ export default class SignalModel<T extends object = Record<string, unknown>> ext
       if (
         Array.isArray(oldValue) &&
         Array.isArray(newValue) &&
+        // shortcut: the copy below walks the length, which for an array with one entry
+        // far out is most of it holes; such an array is merged in place by its keys
+        oldValue.length <= 10_000 &&
+        newValue.length <= 10_000 &&
         !oldValue.some((item) => item !== null && typeof item === "object") &&
         // An array that holds more than its elements is merged in place, key by key
         !hasNamedKeys(oldValue) &&

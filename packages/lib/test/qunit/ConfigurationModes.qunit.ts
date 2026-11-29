@@ -807,4 +807,28 @@ QUnit.module("Configuration Modes", () => {
       assert.deepEqual(ends, ["told", "told"], "JSONModel, syncUpdates");
     },
   );
+
+  QUnit.test("a long chain of asynchronous writes comes to its end", async (assert) => {
+    for (const syncUpdates of [false, true]) {
+      const model = new SignalModel<Record<string, unknown>>({ n: 0 }, { syncUpdates });
+      const binding = model.bindProperty("/n");
+      binding.attachChange(() => {
+        const n = binding.getValue() as number;
+        // As a control writes: asynchronously
+        if (n > 0 && n < 15_000) model.setProperty("/n", n + 1, undefined, true);
+      });
+      binding.initialize();
+      model.setProperty("/n", 1);
+      for (let i = 0; i < 400 && model.getProperty("/n") !== 15_000; i++) {
+        await new Promise((resolve) => setTimeout(resolve, 5));
+      }
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      assert.deepEqual(
+        [model.getProperty("/n"), binding.getValue()],
+        [15_000, 15_000],
+        `syncUpdates ${syncUpdates}`,
+      );
+      model.destroy();
+    }
+  });
 });

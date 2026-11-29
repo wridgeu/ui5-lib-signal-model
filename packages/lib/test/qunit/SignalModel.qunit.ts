@@ -1560,5 +1560,35 @@ QUnit.module(
         assert.deepEqual(results[1], [["z", "y"], 2, { page: 2, size: 20 }, 3, "neg", "half"]);
       },
     );
+
+    QUnit.test("a subclass that overrides setData() gets the data of the constructor", (assert) => {
+      const seen: unknown[] = [];
+      for (const Model of [JSONModel, SignalModel]) {
+        class FormModel extends (Model as typeof JSONModel) {
+          setData(data: object, merge?: boolean): void {
+            super.setData({ ...data, derived: true }, merge);
+          }
+        }
+        const model = new FormModel({ first: "Ada" });
+        seen.push(model.getProperty("/derived"));
+        model.destroy();
+      }
+      assert.deepEqual(seen, [true, true], "JSONModel, SignalModel");
+    });
+
+    QUnit.test("a merge of an array with one entry far out returns", (assert) => {
+      const sparse = (): number[] => {
+        const far = [7];
+        far[4294967294] = 8;
+        return far;
+      };
+      const model = new SignalModel<Record<string, unknown>>({ a: [1, 2], b: sparse() });
+      model.setData({ a: sparse(), b: [9] }, true);
+      assert.deepEqual(
+        [model.getProperty("/a/0"), model.getProperty("/a/4294967294"), model.getProperty("/b/0")],
+        [7, 8, 9],
+      );
+      model.destroy();
+    });
   },
 );
