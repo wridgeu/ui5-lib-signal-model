@@ -1510,5 +1510,21 @@ QUnit.module(
       assert.strictEqual(binding.getValue(), 2);
       model.destroy();
     });
+
+    QUnit.test("a merge stores a new array for plain values, keeps an array of rows", (assert) => {
+      const model = new SignalModel<Record<string, unknown>>({
+        keys: ["b", "c"],
+        same: [1, 2],
+        rows: [{ n: 1 }],
+      });
+      const { keys, same, rows } = model.getData() as Record<string, unknown[]>;
+      model.setData({ keys: ["a"], same: [1], rows: [{ n: 2 }] }, true);
+      assert.deepEqual(model.getProperty("/keys"), ["a", "c"], "merged by index, as JSONModel");
+      assert.deepEqual(keys, ["b", "c"], "the array a control may hold is as it was");
+      assert.strictEqual(model.getProperty("/same"), same, "nothing changed: the same array");
+      assert.strictEqual(model.getProperty("/rows"), rows, "rows are merged in place");
+      assert.deepEqual(rows, [{ n: 2 }]);
+      model.destroy();
+    });
   },
 );

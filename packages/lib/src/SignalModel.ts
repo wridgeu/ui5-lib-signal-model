@@ -1687,16 +1687,41 @@ export default class SignalModel<T extends object = Record<string, unknown>> ext
       const childPath = basePath ? `${basePath}/${key}` : `/${key}`;
       // Own properties only: an inherited one ("constructor") is not merged into
       const oldValue = Object.hasOwn(target, key) ? target[key] : undefined;
-      const newValue = source[key];
+      let newValue = source[key];
       // Like JSONModel's deepExtend: an undefined value in the payload changes nothing.
       // Nor does the object that is there already; data that refers to itself ends here.
       if (newValue === undefined || (newValue === oldValue && typeof newValue === "object")) {
         continue;
       }
+      // An array of plain values is not changed in place: a control holds the array it
+      // wrote (the selected keys of a sap.m.MultiComboBox) and takes it for its old value
+      let replaced = false;
+      if (
+        Array.isArray(oldValue) &&
+        Array.isArray(newValue) &&
+        !oldValue.some((item) => item !== null && typeof item === "object")
+      ) {
+        const merged: unknown[] = oldValue.slice();
+        const byKey = merged as unknown as Record<string, unknown>;
+        for (const index in newValue) {
+          if (newValue[index] !== undefined && index !== "__proto__") {
+            byKey[index] = newValue[index];
+          }
+        }
+        if (
+          merged.length === oldValue.length &&
+          merged.every((item, index) => Object.is(item, oldValue[index]))
+        ) {
+          continue;
+        }
+        newValue = merged;
+        replaced = true;
+      }
 
       if (
-        (Array.isArray(oldValue) && Array.isArray(newValue)) ||
-        (isPlainObject(oldValue) && isPlainObject(newValue))
+        !replaced &&
+        ((Array.isArray(oldValue) && Array.isArray(newValue)) ||
+          (isPlainObject(oldValue) && isPlainObject(newValue)))
       ) {
         // Same container type (both arrays or both plain objects): recurse in-place.
         // Arrays are merged by index, matching deepExtend behavior.
