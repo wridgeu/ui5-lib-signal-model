@@ -4,7 +4,7 @@ import type Context from "sap/ui/model/Context";
 import deepEqual from "sap/base/util/deepEqual";
 import { Signal } from "signal-polyfill";
 import type SignalModel from "./SignalModel";
-import { scheduleFlush, cancelFlush, teardownWatcher } from "./FlushQueue";
+import { scheduleFlush, cancelFlush, flushNow, teardownWatcher } from "./FlushQueue";
 
 // Runtime properties/methods not exposed by @openui5/types.
 // getResolvedPath, isRelative are on the public API and don't need casting.
@@ -159,5 +159,16 @@ export default class SignalTreeBinding extends ClientTreeBinding {
   override destroy(): void {
     this.unsubscribe();
     super.destroy();
+  }
+
+  /** As in SignalListBinding: the writes from before are told first. */
+  override filter(...args: Parameters<ClientTreeBinding["filter"]>): this {
+    flushNow();
+    return super.filter(...args);
+  }
+
+  override sort(...args: Parameters<ClientTreeBinding["sort"]>): this {
+    flushNow();
+    return super.sort(...args);
   }
 }

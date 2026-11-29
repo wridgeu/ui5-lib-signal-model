@@ -1672,5 +1672,97 @@ QUnit.module(
       assert.strictEqual(told, 2, "sort");
       model.destroy();
     });
+
+    QUnit.test("a binding hears of its old row before its context is switched", async (assert) => {
+      const seen: unknown[][] = [];
+      for (const model of [
+        new JSONModel({ rows: [{ on: true }, { on: true }] }),
+        new SignalModel({ rows: [{ on: true }, { on: true }] }),
+      ]) {
+        const events: unknown[] = [];
+        const context = (path: string) => (model as JSONModel).createBindingContext(path)!;
+        const binding = model.bindProperty("on", context("/rows/0"));
+        binding.attachChange(() => events.push(binding.getValue()));
+        binding.initialize();
+        events.length = 0;
+        model.setProperty("/rows/0/on", false);
+        (binding as unknown as { setContext(to: object): void }).setContext(context("/rows/1"));
+        await new Promise((resolve) => setTimeout(resolve, 0));
+        seen.push(events);
+        model.destroy();
+      }
+      assert.deepEqual(seen, [
+        [false, true],
+        [false, true],
+      ]);
+    });
+
+    QUnit.test(
+      "a write through a path with an empty segment reaches the bindings",
+      async (assert) => {
+        const seen: unknown[] = [];
+        for (const model of [
+          new JSONModel({ name: "a", a: { b: 1 } }),
+          new SignalModel({ name: "a", a: { b: 1 } }),
+        ]) {
+          const name = model.bindProperty("/name");
+          const b = model.bindProperty("/a/b");
+          for (const binding of [name, b]) {
+            binding.attachChange(() => {});
+            binding.initialize();
+          }
+          // What `context.getPath() + "/name"` gives for the root context
+          (model as JSONModel).setProperty("//name", "b");
+          (model as JSONModel).setProperty("/a//b", 2);
+          await new Promise((resolve) => setTimeout(resolve, 0));
+          seen.push(name.getValue(), b.getValue());
+          model.destroy();
+        }
+        assert.deepEqual(seen, ["b", 2, "b", 2], "JSONModel, SignalModel");
+      },
+    );
+
+    QUnit.test(
+      "a tree binding's filter() and a list binding's refresh() tell earlier writes",
+      (assert) => {
+        const model = new SignalModel({ nodes: [{ on: true, k: "a" }] });
+        const row = model.bindProperty("/nodes/0/on");
+        let told = 0;
+        row.attachChange(() => told++);
+        row.initialize();
+        told = 0;
+        const tree = model.bindTree("/", undefined, [], { arrayNames: ["nodes"] });
+        const list = model.bindList("/nodes");
+        for (const binding of [tree, list]) {
+          binding.attachChange(() => {});
+          binding.initialize();
+        }
+        model.setProperty("/nodes/0/on", false);
+        tree.filter([]);
+        assert.strictEqual(told, 1, "tree filter");
+        model.setProperty("/nodes/0/on", true);
+        list.refresh(true);
+        assert.strictEqual(told, 2, "list refresh");
+        model.destroy();
+      },
+    );
+
+    QUnit.test(
+      "with a read override, the signal of a removed computed holds the data",
+      (assert) => {
+        class Negated extends SignalModel<Record<string, unknown>> {
+          _getObject(path: string, context?: object): unknown {
+            const value = super._getObject(path, context);
+            return typeof value === "number" ? -value : value;
+          }
+        }
+        const model = new Negated({ n: 5, c: 7 });
+        model.createComputed("/c", ["/n"], (n) => n);
+        model.createComputed("/b", ["/c"], (c) => `c=${c as number}`);
+        model.removeComputed("/c");
+        assert.strictEqual(model.getProperty("/b"), "c=7");
+        model.destroy();
+      },
+    );
   },
 );

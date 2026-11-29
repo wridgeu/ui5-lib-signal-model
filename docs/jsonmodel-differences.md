@@ -68,7 +68,7 @@ A relative tree binding with filters applies them when its context changes. JSON
 
 For the same reason an error in a formatter, sorter or filter does not come out of `setProperty`. JSONModel throws it there and skips the remaining bindings; SignalModel logs it and continues with the other bindings.
 
-**What to do.** Read from the model, not from the control, in code that runs right after a write, or wait a microtask. Rendering is asynchronous in both models, so a test that waits for the render pass needs no change; one that renders synchronously right after a write does. A binding answers like its control: `getValue()`, and `getLength()`, `getContexts()` and the other reads of a list or tree binding, return the state from before the write until the microtask. `filter()` and `sort()` of a list binding tell the writes from before first. A `try`/`catch` around `setProperty` does not see a formatter's error: catch inside the formatter, sorter or filter, where the error belongs to one binding, and return a fallback value there.
+**What to do.** Read from the model, not from the control, in code that runs right after a write, or wait a microtask. Rendering is asynchronous in both models, so a test that waits for the render pass needs no change; one that renders synchronously right after a write does. A binding answers like its control: `getValue()`, and `getLength()`, `getContexts()` and the other reads of a list or tree binding, return the state from before the write until the microtask. `filter()` and `sort()` of a list or tree binding and `refresh()` of a list binding fire their event at once, so they tell the writes from before first; inside a change handler they cannot, and an item that the filter removes is not told of a write of that handler. A `try`/`catch` around `setProperty` does not see a formatter's error: catch inside the formatter, sorter or filter, where the error belongs to one binding, and return a fallback value there.
 
 ### A change handler that writes
 
@@ -104,6 +104,8 @@ input.setValue("Bob"); // no change for the input, so nothing is written
 ```
 
 This holds for every bound property of a control: `CheckBox.setSelected`, `Select.setSelectedKey`, a cell of a table. A value other than the one the control still shows is written in both models, and so is any value set a microtask after the write.
+
+A setter that needs what the write has brought is the other case. After a write of new rows the control still has its old items, so a call that refers to the new ones finds nothing: `table.setSelectedIndex(0)` on a table that was empty, `list.selectAll()`, `select.setSelectedKey` with a key of the new items, `iconTabBar.setSelectedKey`. The control drops the call, or takes it back when the rows arrive.
 
 **Why.** The control returns before it asks its binding, so the model cannot step in. With JSONModel the input shows "Server" when `setValue` runs, because `setProperty` has updated it.
 
@@ -235,7 +237,7 @@ With the `observe` option (JSONModel's `bObserve`) both models put getters and s
 - Data that refers to itself is observed. JSONModel ends in a stack overflow.
 - A frozen or sealed object in the data, or a single property that cannot be redefined, is left as it is. JSONModel throws a `TypeError`.
 
-A key added by a direct assignment and a `push` are not observed in either model; call `refresh()` after those.
+A key added by a direct assignment and a `push` are not observed in either model; call `refresh()` after those. Two observing models on one data object do not work: a merge of one takes the object over, and assignments no longer reach the other. `setValue()` on a binding of an observed property fires no change event for that binding; JSONModel fires one.
 
 An asynchronous `setProperty`, which is what a control writes with, tells the bindings like a synchronous one when the property is observed (a key that the write creates is told in the timer, as in JSONModel): in the microtask, or inside the write with `syncUpdates`. JSONModel's observed setter checks all bindings inside the write there. When a control writes again inside that check, JSONModel's binding is left with the outer value, which the model no longer holds, and the next check sends the control a change. A `sap.m.Input` with suggestions clears its `selectedKey` that way after a `setData` that replaces its items; with SignalModel it keeps the key.
 
@@ -247,6 +249,6 @@ SignalModel extends `sap.ui.model.ClientModel`, the base class of JSONModel, and
 
 A subclass works as one of JSONModel does: the constructor passes its data to `setData()`, and overrides of `setData`, `setProperty`, `loadData`, the `bind…` methods, `refresh` and `destroy` are called in the same places. Three things differ:
 
-- **Reads.** A model whose subclass overrides `getProperty()` or `_getObject()` is read through them by its property bindings whenever they are told, as in JSONModel. They are told of writes at, above and below their path: an override that calculates a value from other paths is not followed, see [Data changed without the model](#data-changed-without-the-model-needs-refresh). The signals of the model hold the data, not what the override returns. Other overrides are not consulted on a write: a `checkUpdate()` of the model or of a binding subclass runs only for `refresh()`, and a `_getValue()` of a property binding subclass is skipped when a write reports its value.
+- **Reads.** A model whose subclass overrides `getProperty()` or `_getObject()` is read through them by its property bindings whenever they are told, as in JSONModel. They are told of writes at, above and below their path: an override that calculates a value from other paths is not followed, see [Data changed without the model](#data-changed-without-the-model-needs-refresh). The signals of the model hold the data, not what the override returns. An override that is put on the model after bindings were created is not seen by those bindings. Other overrides are not consulted on a write: a `checkUpdate()` of the model or of a binding subclass runs only for `refresh()`, and a `_getValue()` of a property binding subclass is skipped when a write reports its value.
 - **Names.** The model keeps its own state in the fields `registry`, `observe`, `syncUpdates`, `autoCreatePaths` and `strictLeafCheck`, and in fields that start with an underscore. A subclass that defines a member of one of these names breaks the model. JSONModel uses none of them. Its own private fields `bObserve` and `pSequentialImportCompleted` do not exist here.
 - **The second constructor argument.** JSONModel takes anything truthy there for `bObserve`. SignalModel observes for `true` or `{ observe: true }` and reads any other object as its options. A model declared in the manifest with a `uri` and a `settings` object is created that way: with JSONModel it observes its data, here it does not unless the settings say so.

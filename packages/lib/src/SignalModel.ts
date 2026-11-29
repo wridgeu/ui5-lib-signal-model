@@ -707,10 +707,11 @@ export default class SignalModel<T extends object = Record<string, unknown>> ext
   setProperty(path: string, value: unknown, context?: Context, asyncUpdate?: boolean): boolean;
   setProperty(path: string, value: unknown, context?: Context, asyncUpdate?: boolean): boolean {
     this._writes++;
-    const resolvedPath = this._resolvePath(path, context);
-    if (!resolvedPath) {
+    const resolved = this._resolvePath(path, context);
+    if (!resolved) {
       return false;
     }
+    const resolvedPath = resolved.includes("//") ? withoutEmptySegment(resolved) : resolved;
 
     const computedAncestor = this._findComputedAncestor(resolvedPath);
     if (computedAncestor) {
@@ -843,7 +844,7 @@ export default class SignalModel<T extends object = Record<string, unknown>> ext
     }
   };
   /** For a computed: the error of a computed it reads is its own. */
-  private readonly _readDependency = (path: string): unknown => this._getObject(path);
+  private readonly _readDependency = (path: string): unknown => baseGetObject.call(this, path);
 
   /**
    * Schedule a single deferred sync of all dirty paths from `bAsyncUpdate=true` writes.
@@ -1863,6 +1864,20 @@ export default class SignalModel<T extends object = Record<string, unknown>> ext
     this.registry.destroy();
     super.destroy();
   }
+}
+
+/**
+ * The path a write with an empty segment goes to: JSONModel reads the parent up to that
+ * segment, so "//name" is written at "/name", where the bindings are.
+ */
+function withoutEmptySegment(path: string): string {
+  const lastSlash = path.lastIndexOf("/");
+  const name = path.substring(lastSlash + 1);
+  if (!name) return path;
+  let parent = path.substring(0, lastSlash);
+  const empty = parent.indexOf("//");
+  if (empty >= 0) parent = parent.substring(0, empty);
+  return `${parent.replace(/\/+$/, "")}/${name}`;
 }
 
 // eslint-disable-next-line @typescript-eslint/unbound-method -- compared, and called with the model

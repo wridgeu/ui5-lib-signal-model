@@ -203,7 +203,7 @@ model.createComputed("/total", ["/price"], (p) => p);
 An error thrown by a computed's function is not turned into a value:
 
 - `getProperty`, `getObject` and a new binding on the path rethrow the error until a dependency changes and the function succeeds again. This is how `Signal.Computed` behaves, and how JSONModel behaves when a formatter throws.
-- A binding that already shows a value keeps it. The error is logged, and other bindings update as usual. `model.refresh()` throws the error, as it throws the error of a change handler; the other bindings still update, in the next microtask.
+- A binding that already shows a value keeps it. The error is logged, and other bindings update as usual. `model.refresh()` throws the error, as it throws the error of a change handler; the other bindings still update, in the next microtask. `refresh()`, `suspend()` and `resume()` of a binding on the failing computed throw it as well.
 - `createComputed` runs the function once. If that first run throws, `createComputed` throws and nothing changes (after a `removeComputed`, the bindings keep following the data), so the function must handle the data the model holds at that moment (for example before `loadData` has finished).
 
 ### Creating, Removing and Redefining While Bound
