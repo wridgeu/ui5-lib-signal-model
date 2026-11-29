@@ -312,7 +312,7 @@ export default class SignalModel<T extends object = Record<string, unknown>> ext
    */
   loadData(
     url: string,
-    parameters: Record<string, string> | string | undefined,
+    parameters: Record<string, unknown> | string | undefined,
     async: boolean,
     type?: string,
     merge?: boolean,
@@ -624,7 +624,8 @@ export default class SignalModel<T extends object = Record<string, unknown>> ext
   setData(data: T | Partial<T>, merge?: boolean): void {
     this._writes++;
     // Before the asynchronous writes so far are told, which JSONModel does after the merge
-    if (merge) for (const binding of this._listBindings) binding._beforeMerge();
+    if (merge) this._mergeLists = undefined;
+    for (const binding of this._listBindings) binding._beforeMerge();
     this._syncPending();
     if (merge) {
       this._merges++;
@@ -827,6 +828,11 @@ export default class SignalModel<T extends object = Record<string, unknown>> ext
     return true;
   }
 
+  /** Whether writes are collected: not with `syncUpdates`, which tells each at once. @internal */
+  _collects(): boolean {
+    return !this.syncUpdates;
+  }
+
   /** With the `syncUpdates` option, the bindings are updated before the write returns. */
   private _told(): void {
     if (this.syncUpdates) flushNow(this);
@@ -963,6 +969,7 @@ export default class SignalModel<T extends object = Record<string, unknown>> ext
       return false;
     }
 
+    this._mergeLists = undefined;
     for (const binding of this._listBindings) binding._beforeMerge();
     this._syncPending();
     const existing = this._getObject(resolvedPath);
@@ -1696,6 +1703,22 @@ export default class SignalModel<T extends object = Record<string, unknown>> ext
    *
    * @returns `true` if any property within this subtree changed.
    */
+  /** The list bindings that a merge has not yet told of a changed row, by the path above their rows */
+  private _mergeLists: Map<string, SignalListBinding[]> | undefined;
+
+  private _listsByPath(): Map<string, SignalListBinding[]> {
+    const lists = new Map<string, SignalListBinding[]>();
+    for (const binding of this._listBindings) {
+      const below = binding._below;
+      // Not subscribed: above nothing
+      if (!below) continue;
+      const same = lists.get(below);
+      if (same) same.push(binding);
+      else lists.set(below, [binding]);
+    }
+    return lists;
+  }
+
   private _mergeInPlace(
     target: Record<string, unknown>,
     source: Record<string, unknown>,
@@ -1768,9 +1791,12 @@ export default class SignalModel<T extends object = Record<string, unknown>> ext
         changed = true;
         // A list binding compares values: another instance with the same content is no change
         let rowChanged: boolean | undefined;
-        for (const binding of this._listBindings) {
-          if (binding._isAbove(childPath) && (rowChanged ??= !deepEqual(oldValue, newValue))) {
-            binding._onRowChange();
+        for (const [below, bindings] of (this._mergeLists ??= this._listsByPath())) {
+          if (childPath.startsWith(below) && (rowChanged ??= !deepEqual(oldValue, newValue))) {
+            for (const binding of bindings) binding._onRowChange();
+            // Once per merge is enough, and a merge of many values would ask every list
+            // binding of the model for each of them
+            this._mergeLists.delete(below);
           }
         }
         // Clone incoming arrays and plain objects to prevent external mutation, with the

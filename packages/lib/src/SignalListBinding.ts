@@ -6,7 +6,14 @@ import deepExtend from "sap/base/util/deepExtend";
 import extend from "sap/base/util/extend";
 import { Signal } from "signal-polyfill";
 import type SignalModel from "./SignalModel";
-import { scheduleFlush, cancelFlush, flushNow, isQueued, teardownWatcher } from "./FlushQueue";
+import {
+  scheduleFlush,
+  cancelFlush,
+  flushNow,
+  isQueued,
+  teardownWatcher,
+  tellItemsNow,
+} from "./FlushQueue";
 
 // Runtime properties/methods not exposed by @openui5/types.
 // getResolvedPath, isRelative are on the public API and don't need casting.
@@ -53,7 +60,8 @@ export default class SignalListBinding extends ClientListBinding {
   watcher: Signal.subtle.Watcher | null = null;
   private _subscribedPath: string | null = null;
   /** The subscribed path with a trailing slash: what the paths below this list start with */
-  private _below = "";
+  /** The path of the rows with a slash, "" while not subscribed. @internal */
+  _below = "";
   /**
    * A merge reached this list since the last update(). JSONModel then compares with the
    * rows from before the merge, so it notices the next change in a row.
@@ -323,6 +331,7 @@ export default class SignalListBinding extends ClientListBinding {
     if (this.isSuspended() && !forceUpdate) return;
     // As filter(): the event is fired at once
     flushNow();
+    tellItemsNow(this.oModel);
     if (this._subscribedPath) {
       this.oModel._syncSignals(this._subscribedPath);
       // The check below covers this binding: a queued update would be a second event
@@ -432,13 +441,21 @@ export default class SignalListBinding extends ClientListBinding {
    * it. A write from before is told first, as JSONModel has done by then: an item would
    * hear of it with the row it has moved to.
    */
+  /** Its items are told what was written to their rows before it is: see FlushQueue. @internal */
+  _itemsFirst(): boolean {
+    return this.oModel._collects();
+  }
+
   override filter(...args: Parameters<ClientListBinding["filter"]>): this {
     flushNow();
+    // Inside a change handler nothing is flushed: the rows hear of its writes at least
+    tellItemsNow(this.oModel);
     return super.filter(...args);
   }
 
   override sort(...args: Parameters<ClientListBinding["sort"]>): this {
     flushNow();
+    tellItemsNow(this.oModel);
     return super.sort(...args);
   }
 }

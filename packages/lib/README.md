@@ -262,7 +262,9 @@ model.createComputed("/currentUser", ["/users", "/selectedId"], (users, id) => u
 // <Text text="{/currentUser/email}" />
 
 // List binding on a computed array works too
-model.createComputed("/activeItems", ["/items"], (items) => items.filter((i) => i.active));
+model.createComputed("/activeItems", ["/items"], (items: unknown) =>
+  (items as Item[]).filter((item) => item.active),
+);
 // <List items="{/activeItems}"> <StandardListItem title="{name}" /> </List>
 ```
 
@@ -326,7 +328,7 @@ The price is that writes are no longer collected: each one updates the bindings 
 
 ### Known Differences from JSONModel
 
-The same operations run against both models in a randomized test, and UI5's own tests of the JSON model run against SignalModel. Nine differences remain on purpose:
+The same operations run against both models in a randomized test, and UI5's own tests of the JSON model run against SignalModel. Eleven differences remain on purpose:
 
 - **A merge works on the data in place.** The data after `setData(data, true)` or `mergeProperty` equals JSONModel's, but the existing objects are changed instead of rebuilt: `getData()` stays the same object. Data you changed directly needs `refresh()` before a merge drops its `undefined` keys.
 - **Bindings update in a microtask**, not inside `setProperty`. A control shows the new value one microtask later, a control setter called before that with the value the control still shows writes nothing (the `syncUpdates` option is for such code), and an error in a formatter is logged instead of thrown out of `setProperty`.
@@ -420,7 +422,7 @@ model.removeComputed("/fullName");
 // Direct signal access
 const signal = model.getSignal("/path");
 signal.get(); // read current value
-signal.set(1); // on a state signal: the same as model.setProperty("/path", 1); a refused write is logged
+if ("set" in signal) signal.set(1); // a state signal: the same as model.setProperty("/path", 1); a refused write is logged
 
 // Lifecycle
 model.destroy(); // aborts in-flight requests, clears all subscriptions

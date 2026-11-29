@@ -1789,5 +1789,42 @@ QUnit.module(
         model.destroy();
       },
     );
+
+    QUnit.test(
+      "a row hears of a write to it before a later write makes its list move it",
+      async (assert) => {
+        const traces: unknown[][] = [];
+        for (const model of [
+          new JSONModel({ rows: [{ on: true }, { on: true }] }),
+          new SignalModel({ rows: [{ on: true }, { on: true }] }),
+          new SignalModel({ rows: [{ on: true }, { on: true }] }, { syncUpdates: true }),
+        ]) {
+          const events: unknown[] = [];
+          const context = (path: string) => (model as JSONModel).createBindingContext(path)!;
+          const item = model.bindProperty("on", context("/rows/0"));
+          const move = item as unknown as { setContext(to: object): void };
+          // The list is told first, as the list of a control is; with a third row it moves its item
+          const list = model.bindList("/rows");
+          list.attachChange(() => {
+            if (list.getLength() === 3) move.setContext(context("/rows/1"));
+          });
+          list.initialize();
+          item.attachChange(() =>
+            events.push(`${item.getValue()} at ${item.getContext()?.getPath()}`),
+          );
+          item.initialize();
+          events.length = 0;
+          // As a sap.m.List sees it: its item is deselected, then a row arrives and the item moves
+          (model as JSONModel).setProperty("/rows/0/on", false);
+          (model as JSONModel).setProperty("/rows", [{ on: false }, { on: true }, { on: true }]);
+          await new Promise((resolve) => setTimeout(resolve, 0));
+          traces.push(events);
+          model.destroy();
+        }
+        assert.deepEqual(traces[0], ["false at /rows/0", "true at /rows/1"], "JSONModel");
+        assert.deepEqual(traces[1], traces[0], "default");
+        assert.deepEqual(traces[2], traces[0], "syncUpdates");
+      },
+    );
   },
 );

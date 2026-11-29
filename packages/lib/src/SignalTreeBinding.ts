@@ -4,7 +4,7 @@ import type Context from "sap/ui/model/Context";
 import deepEqual from "sap/base/util/deepEqual";
 import { Signal } from "signal-polyfill";
 import type SignalModel from "./SignalModel";
-import { scheduleFlush, cancelFlush, flushNow, teardownWatcher } from "./FlushQueue";
+import { scheduleFlush, cancelFlush, flushNow, teardownWatcher, tellItemsNow } from "./FlushQueue";
 
 // Runtime properties/methods not exposed by @openui5/types.
 // getResolvedPath, isRelative are on the public API and don't need casting.
@@ -162,13 +162,33 @@ export default class SignalTreeBinding extends ClientTreeBinding {
   }
 
   /** As in SignalListBinding: the writes from before are told first. */
+  /** As in SignalListBinding. @internal */
+  _itemsFirst(): boolean {
+    return this.oModel._collects();
+  }
+
   override filter(...args: Parameters<ClientTreeBinding["filter"]>): this {
     flushNow();
+    tellItemsNow(this.oModel);
     return super.filter(...args);
   }
 
   override sort(...args: Parameters<ClientTreeBinding["sort"]>): this {
     flushNow();
+    tellItemsNow(this.oModel);
     return super.sort(...args);
+  }
+
+  /**
+   * expand() and collapse() of the adapter that a tree control mixes into the binding fire
+   * their event at once, like filter(): the writes from before are told first. The adapter
+   * replaces the methods of the binding on the instance, but its _fireChange calls this one.
+   */
+  _fireChange(params: { reason: string }): void {
+    if (params?.reason === ChangeReason.Expand || params?.reason === ChangeReason.Collapse) {
+      flushNow();
+      tellItemsNow(this.oModel);
+    }
+    (ClientTreeBinding.prototype as unknown as TreeBindingInternal)._fireChange.call(this, params);
   }
 }

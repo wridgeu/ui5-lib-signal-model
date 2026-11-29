@@ -142,6 +142,9 @@ export default class SignalRegistry {
     this.dropped.clear();
   }
 
+  /** Whether a write() is of a path below the written one, or a check of all: not set() */
+  private notOwn = true;
+
   /** Sets a state signal and, with `notify`, queues the update of the bindings on its path. */
   private write(
     path: string,
@@ -156,12 +159,14 @@ export default class SignalRegistry {
     const current = this.subscribers.get(path);
     if (!current) return;
     // Forced is the asynchronous write: not told to a binding that shows its value already
+    // A write to the path itself, or one from above that reaches it: see tellItems()
+    const own = this.notOwn ? undefined : { value };
     if (current instanceof Set) {
       for (const binding of current) {
-        if (!(force && binding._showsAlready?.(value))) scheduleFlush(binding, signal);
+        if (!(force && binding._showsAlready?.(value))) scheduleFlush(binding, signal, own);
       }
     } else if (!(force && current._showsAlready?.(value))) {
-      scheduleFlush(current, signal);
+      scheduleFlush(current, signal, own);
     }
   }
 
@@ -320,7 +325,12 @@ export default class SignalRegistry {
   set(path: string, value: unknown): void {
     const signal = this.signals.get(path);
     if (signal) {
-      this.write(path, signal, value);
+      this.notOwn = false;
+      try {
+        this.write(path, signal, value);
+      } finally {
+        this.notOwn = true;
+      }
     }
   }
 
