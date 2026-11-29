@@ -163,19 +163,21 @@ export default class SignalTreeBinding extends ClientTreeBinding {
 
   /** As in SignalListBinding: the writes from before are told first. */
   /** As in SignalListBinding. @internal */
-  _itemsFirst(): boolean {
-    return this.oModel._collects();
+  _itemsFirst(): string | undefined {
+    const path = this._subscribedPath;
+    if (!path || !this.oModel._collects()) return undefined;
+    return path === "/" ? path : `${path}/`;
   }
 
   override filter(...args: Parameters<ClientTreeBinding["filter"]>): this {
     flushNow();
-    tellItemsNow(this.oModel);
+    tellItemsNow(this);
     return super.filter(...args);
   }
 
   override sort(...args: Parameters<ClientTreeBinding["sort"]>): this {
     flushNow();
-    tellItemsNow(this.oModel);
+    tellItemsNow(this);
     return super.sort(...args);
   }
 
@@ -187,7 +189,7 @@ export default class SignalTreeBinding extends ClientTreeBinding {
   _fireChange(params: { reason: string }): void {
     if (params?.reason === ChangeReason.Expand || params?.reason === ChangeReason.Collapse) {
       flushNow();
-      tellItemsNow(this.oModel);
+      tellItemsNow(this);
     }
     (ClientTreeBinding.prototype as unknown as TreeBindingInternal)._fireChange.call(this, params);
   }

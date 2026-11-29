@@ -331,7 +331,7 @@ export default class SignalListBinding extends ClientListBinding {
     if (this.isSuspended() && !forceUpdate) return;
     // As filter(): the event is fired at once
     flushNow();
-    tellItemsNow(this.oModel);
+    tellItemsNow(this);
     if (this._subscribedPath) {
       this.oModel._syncSignals(this._subscribedPath);
       // The check below covers this binding: a queued update would be a second event
@@ -442,20 +442,23 @@ export default class SignalListBinding extends ClientListBinding {
    * hear of it with the row it has moved to.
    */
   /** Its items are told what was written to their rows before it is: see FlushQueue. @internal */
-  _itemsFirst(): boolean {
-    return this.oModel._collects();
+  /** @internal */
+  readonly _beforeItsRow = true;
+
+  _itemsFirst(): string | undefined {
+    return this.oModel._collects() ? this._below || undefined : undefined;
   }
 
   override filter(...args: Parameters<ClientListBinding["filter"]>): this {
     flushNow();
     // Inside a change handler nothing is flushed: the rows hear of its writes at least
-    tellItemsNow(this.oModel);
+    tellItemsNow(this);
     return super.filter(...args);
   }
 
   override sort(...args: Parameters<ClientListBinding["sort"]>): this {
     flushNow();
-    tellItemsNow(this.oModel);
+    tellItemsNow(this);
     return super.sort(...args);
   }
 }

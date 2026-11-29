@@ -74,8 +74,10 @@ export default class SignalPropertyBinding extends ClientPropertyBinding {
   }
 
   /** A binding of a row, on the signal of its own path: see tellItems() in FlushQueue. @internal */
-  _isItem(): boolean {
-    return this._isDirectSignal && this.isRelative() && !!asInternal(this).oContext;
+  _itemPath(): string | undefined {
+    return this._isDirectSignal && this.isRelative() && asInternal(this).oContext
+      ? (this._subscribedPath ?? undefined)
+      : undefined;
   }
 
   /**

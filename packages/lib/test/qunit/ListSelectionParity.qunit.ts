@@ -3,6 +3,10 @@ import JSONModel from "sap/ui/model/json/JSONModel";
 import List from "sap/m/List";
 import StandardListItem from "sap/m/StandardListItem";
 import Table from "sap/m/Table";
+import Select from "sap/m/Select";
+import MultiComboBox from "sap/m/MultiComboBox";
+import VBox from "sap/m/VBox";
+import Item from "sap/ui/core/Item";
 import Tree from "sap/m/Tree";
 import StandardTreeItem from "sap/m/StandardTreeItem";
 import Column from "sap/m/Column";
@@ -298,4 +302,100 @@ QUnit.module("List Selection Parity", () => {
       ),
     );
   });
+
+  QUnit.test("one write selects a row of a growing, sorted list", async (assert) => {
+    same(
+      assert,
+      await ends(
+        () => [
+          { n: "r0", sel: true },
+          { n: "r1", sel: false },
+          { n: "r2", sel: false },
+          { n: "r3", sel: true },
+          { n: "r4", sel: false },
+        ],
+        () =>
+          new List({
+            mode: "MultiSelect",
+            growing: true,
+            growingThreshold: 3,
+            items: { path: "/rows", template: item(), sorter: new Sorter("sel") },
+          }),
+        // The row moves out of the part that is loaded
+        (model) => void (model as JSONModel).setProperty("/rows/2/sel", true),
+      ),
+    );
+  });
+
+  /** As ends(), for controls that are not lists: what `scenario` returns with each model. */
+  async function each(
+    data: () => Record<string, unknown>,
+    scenario: (model: Model) => Promise<unknown>,
+  ): Promise<string[]> {
+    const results: string[] = [];
+    for (const model of [
+      new JSONModel(data()),
+      new SignalModel<Record<string, unknown>>(data()),
+      new SignalModel<Record<string, unknown>>(data(), { syncUpdates: true }),
+    ]) {
+      results.push(JSON.stringify(await scenario(model)));
+      model.destroy();
+    }
+    return results;
+  }
+
+  QUnit.test("a Select gets new options, then its key is reset", async (assert) => {
+    same(
+      assert,
+      await each(
+        () => ({ cities: [{ k: "a" }, { k: "b" }, { k: "c" }], form: { city: "b" } }),
+        async (model) => {
+          const select = new Select();
+          // The options are told first, as with items before selectedKey in an XML view
+          select.bindAggregation("items", {
+            path: "/cities",
+            template: new Item({ key: "{k}", text: "{k}" }),
+          });
+          select.bindProperty("selectedKey", { path: "city" });
+          const form = new VBox({ items: [select] });
+          form.setModel(model);
+          form.bindElement("/form");
+          form.placeAt("qunit-fixture");
+          await settled();
+          (model as JSONModel).setProperty("/cities", [{ k: "c" }, { k: "b" }, { k: "a" }]);
+          (model as JSONModel).setProperty("/form/city", "");
+          await settled();
+          const end = [select.getSelectedItem()?.getKey(), model.getProperty("/form/city")];
+          form.destroy();
+          return end;
+        },
+      ),
+    );
+  });
+
+  QUnit.test(
+    "a merge changes the key of an item that a MultiComboBox has selected",
+    async (assert) => {
+      same(
+        assert,
+        await each(
+          () => ({ keys: ["c"], tabs: [{ k: "a" }, { k: "b" }, { k: "c" }] }),
+          async (model) => {
+            const box = new MultiComboBox({
+              selectedKeys: "{/keys}",
+              items: { path: "/tabs", template: new Item({ key: "{k}", text: "{k}" }) },
+            });
+            box.setModel(model);
+            box.placeAt("qunit-fixture");
+            await settled();
+            (model as JSONModel).setData({ tabs: [{}, {}, { k: "z" }] }, true);
+            await settled();
+            const end = model.getProperty("/keys");
+            box.destroy();
+            return end;
+          },
+        ),
+      );
+    },
+  );
 });

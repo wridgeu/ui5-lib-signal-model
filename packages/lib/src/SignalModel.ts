@@ -624,8 +624,7 @@ export default class SignalModel<T extends object = Record<string, unknown>> ext
   setData(data: T | Partial<T>, merge?: boolean): void {
     this._writes++;
     // Before the asynchronous writes so far are told, which JSONModel does after the merge
-    if (merge) this._mergeLists = undefined;
-    for (const binding of this._listBindings) binding._beforeMerge();
+    if (merge) this._startMerge();
     this._syncPending();
     if (merge) {
       this._merges++;
@@ -663,6 +662,7 @@ export default class SignalModel<T extends object = Record<string, unknown>> ext
         if (this.registry.size > 0) this.registry.invalidateAll(this._readPath);
       } finally {
         this._writing = false;
+        this._mergeLists = undefined;
         // Also after an error of the payload: the rows it changed until then are changed
         for (const binding of this._listBindings) binding._onMerge("/");
       }
@@ -969,8 +969,7 @@ export default class SignalModel<T extends object = Record<string, unknown>> ext
       return false;
     }
 
-    this._mergeLists = undefined;
-    for (const binding of this._listBindings) binding._beforeMerge();
+    this._startMerge();
     this._syncPending();
     const existing = this._getObject(resolvedPath);
     // Like a merge with setData: only two arrays or two plain objects are merged
@@ -1000,6 +999,7 @@ export default class SignalModel<T extends object = Record<string, unknown>> ext
         frozen = true;
       } finally {
         this._writing = false;
+        this._mergeLists = undefined;
       }
       // Data that cannot be written to, like a frozen object: rebuild all data, as a merge
       // with setData does, and put a merged copy at the path. A copy, since the rebuild
@@ -1706,6 +1706,10 @@ export default class SignalModel<T extends object = Record<string, unknown>> ext
   /** The list bindings that a merge has not yet told of a changed row, by the path above their rows */
   private _mergeLists: Map<string, SignalListBinding[]> | undefined;
 
+  private _startMerge(): void {
+    for (const binding of this._listBindings) binding._beforeMerge();
+  }
+
   private _listsByPath(): Map<string, SignalListBinding[]> {
     const lists = new Map<string, SignalListBinding[]>();
     for (const binding of this._listBindings) {
@@ -1791,6 +1795,7 @@ export default class SignalModel<T extends object = Record<string, unknown>> ext
         changed = true;
         // A list binding compares values: another instance with the same content is no change
         let rowChanged: boolean | undefined;
+        // Dropped at the end of the merge: see the finally of its callers
         for (const [below, bindings] of (this._mergeLists ??= this._listsByPath())) {
           if (childPath.startsWith(below) && (rowChanged ??= !deepEqual(oldValue, newValue))) {
             for (const binding of bindings) binding._onRowChange();

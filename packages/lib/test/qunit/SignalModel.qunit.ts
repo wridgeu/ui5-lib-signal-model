@@ -1826,5 +1826,41 @@ QUnit.module(
         assert.deepEqual(traces[2], traces[0], "syncUpdates");
       },
     );
+
+    QUnit.test("a merge does not keep the list bindings it did not reach", (assert) => {
+      const model = new SignalModel<Record<string, unknown>>({ rows: [{ n: 1 }], other: [] });
+      for (const path of ["/rows", "/other"]) {
+        const list = model.bindList(path);
+        list.attachChange(() => {});
+        list.initialize();
+      }
+      model.setData({ rows: [{ n: 2 }] }, true);
+      model.mergeProperty("/rows", [{ n: 3 }]);
+      // The bindings of /other would stay alive with it after their destroy()
+      assert.strictEqual((model as unknown as { _mergeLists: unknown })._mergeLists, undefined);
+      model.destroy();
+    });
+
+    QUnit.test("a field outside of a list is not told ahead of that list", async (assert) => {
+      const model = new SignalModel<Record<string, unknown>>({ form: { e: 1 }, b: 1, rows: [] });
+      const told: string[] = [];
+      const list = model.bindList("/rows");
+      list.attachChange(() => told.push("list"));
+      list.initialize();
+      const other = model.bindProperty("/b");
+      other.attachChange(() => told.push("b"));
+      other.initialize();
+      // Relative with a context, as the binding of a row is, but not below the list
+      const field = model.bindProperty("e", model.createBindingContext("/form"));
+      field.attachChange(() => told.push("field"));
+      field.initialize();
+      told.length = 0;
+      model.setProperty("/form/e", 2);
+      model.setProperty("/b", 2);
+      model.setProperty("/rows", [{}]);
+      await Promise.resolve();
+      assert.deepEqual(told, ["list", "b", "field"], "in the order of their first handler");
+      model.destroy();
+    });
   },
 );

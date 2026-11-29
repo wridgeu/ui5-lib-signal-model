@@ -9,9 +9,13 @@ import { remote } from "webdriverio";
 
 const first = Number(process.env.FUZZ_FROM || 1);
 const total = Number(process.env.FUZZ_COUNT || 800);
+if (!(Number.isInteger(first) && first > 0 && Number.isInteger(total) && total > 0)) {
+  console.error("FUZZ_FROM and FUZZ_COUNT have to be positive whole numbers");
+  process.exit(1);
+}
 const BLOCK = 100;
 // A block takes about three minutes on a laptop
-const MINUTES_PER_BLOCK = 15;
+const MINUTES_PER_BLOCK = 10;
 
 const browser = await remote({
   logLevel: "silent",
@@ -46,10 +50,13 @@ try {
     if (!done) {
       console.error(`Seeds ${from} to ${from + count - 1}: not finished. ${state.result}`);
       failed = true;
+      // A page that does not load would use up the time of every block
+      break;
     } else if (done[1] === "0") {
       console.error(`Seeds ${from} to ${from + count - 1}: no test ran`);
       failed = true;
     } else {
+      if (done[2] !== "0") failed = true;
       console.log(`Seeds ${from} to ${from + count - 1}: ${done[1]} runs, ${done[2]} failed`);
     }
     for (const fail of state.fails) {

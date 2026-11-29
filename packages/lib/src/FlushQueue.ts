@@ -11,10 +11,16 @@ export interface FlushableBinding {
   /** See nextOrder() */
   _order?: number;
   _checkUpdateFromSignal?(value: unknown): void;
-  /** A property binding of a row: relative, with a context, on the signal of its path */
-  _isItem?(): boolean;
-  /** A list or tree binding of a model that collects its writes: see tellItems() */
-  _itemsFirst?(): boolean;
+  /** Of a property binding of a row (relative, with a context, on the signal of its path): that path */
+  _itemPath?(): string | undefined;
+  /** Of a list or tree binding of a model that collects its writes: the path of its rows with a slash. See tellItems() */
+  _itemsFirst?(): string | undefined;
+  /**
+   * A list binding: the write to a row is told to it before the row, as in JSONModel. Not
+   * a tree binding: a sap.m.Tree keeps a deselected node in its selection if it is told
+   * first (the test of ListSelectionParity with collapseAll()).
+   */
+  _beforeItsRow?: boolean;
 }
 
 /**
@@ -55,7 +61,13 @@ let nested = 0;
  * The bindings of rows that a write to their own path has queued, with the value written,
  * and those that a write above them has queued: see tellItems().
  */
-const items = new Map<FlushableBinding, unknown>();
+/** By model: the bindings of rows with what was written to their own path, and when */
+const items = new Map<
+  unknown,
+  Map<FlushableBinding, { value: unknown; write: number; path: string }>
+>();
+/** The write of its model that queued a list or tree binding last */
+const lists = new Map<FlushableBinding, number>();
 const fromAbove = new Set<FlushableBinding>();
 
 /**
@@ -70,10 +82,22 @@ export function scheduleFlush(
   signal: Signal.State<unknown> | Signal.Computed<unknown>,
   own?: { value: unknown },
 ): void {
-  if (!own) {
+  const model = binding.getModel?.();
+  const write = (model as { _writes?: number } | undefined)?._writes ?? 0;
+  if (binding._itemsFirst) {
+    if (binding._beforeItsRow) lists.set(binding, write);
+  } else if (!own) {
     fromAbove.add(binding);
-  } else if (!fromAbove.has(binding) && binding._isItem?.()) {
-    items.set(binding, own.value);
+  } else if (!fromAbove.has(binding)) {
+    const path = binding._itemPath?.();
+    if (path) {
+      let mine = items.get(model);
+      if (!mine) items.set(model, (mine = new Map()));
+      const item = mine.get(binding);
+      // The first write decides whether the list has to wait, the last one is the value
+      if (item) item.value = own.value;
+      else mine.set(binding, { value: own.value, write, path });
+    }
   }
   pendingUpdates.set(binding, signal);
   if (!flushScheduled) {
@@ -184,15 +208,26 @@ function next(only?: unknown): FlushableBinding | undefined {
  * that write, with the context they still have. A binding that a write from above has
  * queued first, like one that replaced the rows, is on a path that is no longer its row,
  * and waits for the list.
+ *
+ * Only the rows of this list, and only writes from before the last one that changed the
+ * list (`before`): a write to a row is told to the list first, as JSONModel does, and so
+ * is a field outside of the list, like the selected key of a sap.m.Select after its items.
  */
-function tellItems(batch: typeof pendingUpdates, model: unknown): void {
-  for (const [b, value] of items) {
-    if (b.getModel?.() !== model || !batch.has(b)) continue;
-    items.delete(b);
+function tellItems(
+  batch: typeof pendingUpdates,
+  model: unknown,
+  below: string,
+  before: number,
+): void {
+  const mine = items.get(model);
+  if (!mine) return;
+  for (const [b, item] of mine) {
+    if (item.write >= before || !batch.has(b) || !item.path.startsWith(below)) continue;
+    mine.delete(b);
     if (fromAbove.has(b)) {
       // Also queued from above since: it stays queued for that
       try {
-        b._checkUpdateFromSignal?.(value);
+        b._checkUpdateFromSignal?.(item.value);
       } catch (e) {
         Log.error(
           "SignalModel: checkUpdate failed for binding",
@@ -210,10 +245,24 @@ function tellItems(batch: typeof pendingUpdates, model: unknown): void {
  * Tells the bindings of rows now what was written to them, while a flush is running: for
  * a list binding that fires its event at once, inside a change handler.
  */
-export function tellItemsNow(model: unknown): void {
-  if (!running) return;
+export function tellItemsNow(list: FlushableBinding): void {
+  const below = list._itemsFirst?.();
+  if (!running || !below) return;
   if (pendingUpdates.size > 0) absorb(running);
-  tellItems(running, model);
+  // Of the handler that called filter()
+  const outer = chain;
+  try {
+    tellItems(running, list.getModel?.(), below, Infinity);
+  } finally {
+    chain = outer;
+  }
+}
+
+/** A binding that is told, or no longer queued */
+function forget(binding: FlushableBinding): void {
+  for (const mine of items.values()) mine.delete(binding);
+  lists.delete(binding);
+  fromAbove.delete(binding);
 }
 
 function flush(): void {
@@ -223,6 +272,7 @@ function flush(): void {
   } finally {
     running = undefined;
     items.clear();
+    lists.clear();
     fromAbove.clear();
     lines.clear();
     turns = [];
@@ -248,7 +298,10 @@ function tell(batch: typeof pendingUpdates, model?: unknown): void {
     if (pendingUpdates.size > 0) absorb(batch);
     const b = next(model);
     if (!b) return;
-    if (items.size > 0 && batch.has(b) && b._itemsFirst?.()) tellItems(batch, b.getModel?.());
+    if (items.size > 0 && batch.has(b)) {
+      const below = b._itemsFirst?.();
+      if (below) tellItems(batch, b.getModel?.(), below, lists.get(b) ?? Infinity);
+    }
     tellOne(batch, b);
   }
 }
@@ -260,8 +313,7 @@ function tellOne(batch: typeof pendingUpdates, b: FlushableBinding): void {
   if (!s) return;
   // Delivered from here on: cancelFlush() no longer finds it queued
   batch.delete(b);
-  items.delete(b);
-  fromAbove.delete(b);
+  forget(b);
   chain = chains.get(b) ?? 0;
   chains.delete(b);
   let value: unknown;
@@ -342,8 +394,7 @@ export function isQueued(binding: FlushableBinding): boolean {
 export function cancelFlush(binding: FlushableBinding): boolean {
   let queued = pendingUpdates.delete(binding);
   if (running?.delete(binding)) queued = true;
-  items.delete(binding);
-  fromAbove.delete(binding);
+  forget(binding);
   // The watcher of a computed notifies once per watch(): without the delivery that would
   // have armed it again, it would stay silent for good
   if (queued) binding.watcher?.watch();
