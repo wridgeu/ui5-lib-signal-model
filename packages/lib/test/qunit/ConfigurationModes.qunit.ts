@@ -730,11 +730,81 @@ QUnit.module("Configuration Modes", () => {
     binding.initialize();
     await new Promise((resolve) => setTimeout(resolve, 100));
     const stopped = model.getProperty("/n") as number;
-    assert.ok(stopped >= 100_000, "after 100,000 rounds");
+    assert.ok(stopped >= 10_000 && stopped < 20_000, "when the chain is 10,000 long");
     await new Promise((resolve) => setTimeout(resolve, 20));
     model.setProperty("/n", -5);
     await Promise.resolve();
     assert.ok((model.getProperty("/n") as number) > -5, "the binding is told of the next write");
     model.destroy();
   });
+
+  QUnit.test(
+    "a handler that writes a lot is not taken for one that never stops",
+    async (assert) => {
+      for (const syncUpdates of [false, true]) {
+        const model = new SignalModel<Record<string, unknown>>(
+          { go: 0, count: 0 },
+          { syncUpdates },
+        );
+        const count = model.bindProperty("/count");
+        let told = 0;
+        count.attachChange(() => told++);
+        count.initialize();
+        const go = model.bindProperty("/go");
+        go.attachChange(() => {
+          const base = (go.getValue() as number) * 1_000_000;
+          for (let i = 1; i <= 100_001; i++) model.setProperty("/count", base + i);
+        });
+        go.initialize();
+        await new Promise((resolve) => setTimeout(resolve, 0));
+        told = 0;
+        model.setProperty("/go", 1);
+        await new Promise((resolve) => setTimeout(resolve, 0));
+        assert.strictEqual(
+          count.getValue(),
+          1_100_001,
+          `syncUpdates ${syncUpdates}: the last value`,
+        );
+        assert.strictEqual(told, syncUpdates ? 100_001 : 1, "told per write only with syncUpdates");
+        model.destroy();
+      }
+    },
+  );
+
+  QUnit.test(
+    "syncUpdates: a write tells what waits in its own model, whatever it queues",
+    (assert) => {
+      const ends: unknown[] = [];
+      for (const Model of [JSONModel, SignalModel]) {
+        const options = Model === SignalModel ? { syncUpdates: true } : undefined;
+        const a = new (Model as typeof SignalModel)({ x: 0, y: 0, z: "", u: 0 }, options);
+        const b = new (Model as typeof SignalModel)({ p: 0, seen: "" }, options);
+        let armed = false;
+        const x = a.bindProperty("/x");
+        x.attachChange(() => {
+          if (armed) b.setProperty("/p", x.getValue());
+        });
+        x.initialize();
+        const y = a.bindProperty("/y");
+        y.attachChange(() => {
+          if (armed) a.setProperty("/z", "told");
+        });
+        y.initialize();
+        const p = b.bindProperty("/p");
+        p.attachChange(() => {
+          if (!armed) return;
+          // Nothing is bound to /u: the write still tells the binding of /y, which waits
+          a.setProperty("/u", 1);
+          b.setProperty("/seen", a.getProperty("/z"));
+        });
+        p.initialize();
+        armed = true;
+        a.setData({ x: 1, y: 1 }, true);
+        ends.push(b.getProperty("/seen"));
+        a.destroy();
+        b.destroy();
+      }
+      assert.deepEqual(ends, ["told", "told"], "JSONModel, syncUpdates");
+    },
+  );
 });

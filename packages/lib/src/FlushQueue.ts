@@ -37,8 +37,14 @@ let flushScheduled = false;
 let running: typeof pendingUpdates | undefined;
 const lines = new Map<unknown, FlushableBinding[]>();
 let turns: unknown[] = [];
-/** How often the running batch has taken in what was queued */
-let rounds = 0;
+/**
+ * For each binding of the running batch, how long the chain of updates is that led to it:
+ * one more than that of the binding whose update queued it.
+ */
+const chains = new Map<FlushableBinding, number>();
+/** The chain of the binding that is being told */
+let chain = 0;
+let stopped = false;
 /** How deep flushNow() is nested in deliveries of its own */
 let nested = 0;
 
@@ -82,27 +88,30 @@ const place = (binding: FlushableBinding): number => binding._order ?? 0;
  * it: a sap.m.MultiComboBox that hears of its items before its selected keys, or before
  * the keys a handler has just set, writes the old keys back.
  */
-function absorb(batch: typeof pendingUpdates): Set<unknown> {
+function absorb(batch: typeof pendingUpdates): void {
   const fresh = new Set<FlushableBinding[]>();
   const written = new Set<unknown>();
   // Handlers that answer every update with a write never come to an end. JSONModel
-  // overflows the stack there; a loop would freeze the page without a word.
-  if (++rounds > 100_000) {
-    if (rounds === 100_001) {
+  // overflows the stack there, after a thousand or so; a loop would freeze the page
+  // without a word. The length of the chain tells them from handlers that write a lot.
+  if (chain >= 10_000) {
+    if (!stopped) {
+      stopped = true;
       Log.error(
-        "SignalModel: change handlers keep writing, the updates they queue are dropped",
+        "SignalModel: change handlers keep answering each other, their updates are dropped",
         undefined,
         "ui5.model.signal.FlushQueue",
       );
     }
     for (const b of pendingUpdates.keys()) b.watcher?.watch();
     pendingUpdates.clear();
-    return written;
+    return;
   }
   for (const [b, s] of pendingUpdates) {
     const model = b.getModel?.();
     written.add(model);
     if (!batch.has(b)) {
+      chains.set(b, chain + 1);
       let line = lines.get(model);
       if (!line) {
         lines.set(model, (line = []));
@@ -130,19 +139,18 @@ function absorb(batch: typeof pendingUpdates): Set<unknown> {
   const first = turns.length;
   for (const model of written) turns.splice(first, 0, model);
   pendingUpdates.clear();
-  return written;
 }
 
 /**
  * The next binding of the model whose turn it is.
  *
- * @param only - Inside a write: the models written to since, as JSONModel's write checks
- *   the bindings of its own model and leaves those of the others to the round that runs
+ * @param only - Inside a write: the model written to, as JSONModel's write checks the
+ *   bindings of its own model and leaves those of the others to the round that runs
  */
-function next(only?: Set<unknown>): FlushableBinding | undefined {
+function next(only?: unknown): FlushableBinding | undefined {
+  if (only) return lines.get(only)?.pop();
   while (turns.length > 0) {
     const model = turns[turns.length - 1];
-    if (only && !only.has(model)) return undefined;
     const binding = lines.get(model)?.pop();
     if (binding) return binding;
     lines.delete(model);
@@ -153,25 +161,33 @@ function next(only?: Set<unknown>): FlushableBinding | undefined {
 
 function flush(): void {
   running = new Map();
-  rounds = 0;
   try {
     deliver(running);
   } finally {
     running = undefined;
     lines.clear();
     turns = [];
+    chains.clear();
+    chain = 0;
+    stopped = false;
   }
 }
 
 function deliver(batch: typeof pendingUpdates, model?: unknown): void {
-  const only = model ? new Set<unknown>([model]) : undefined;
+  // Of the handler that made the write, when this runs inside one
+  const outer = chain;
+  try {
+    tell(batch, model);
+  } finally {
+    chain = outer;
+  }
+}
+
+function tell(batch: typeof pendingUpdates, model?: unknown): void {
   for (;;) {
     // Also what the update before has queued: in this flush, not in the next
-    if (pendingUpdates.size > 0) {
-      const written = absorb(batch);
-      if (only) for (const other of written) only.add(other);
-    }
-    const b = next(only);
+    if (pendingUpdates.size > 0) absorb(batch);
+    const b = next(model);
     if (!b) return;
     // A binding destroyed or re-subscribed by an earlier update has been removed from the
     // batch by cancelFlush(): its queued signal is no longer the one it shows.
@@ -179,6 +195,8 @@ function deliver(batch: typeof pendingUpdates, model?: unknown): void {
     if (!s) continue;
     // Delivered from here on: cancelFlush() no longer finds it queued
     batch.delete(b);
+    chain = chains.get(b) ?? 0;
+    chains.delete(b);
     let value: unknown;
     let readFailed = false;
     try {

@@ -86,9 +86,9 @@ The same holds for what a handler reads after its write: a control bound to the 
 
 **Why.** Collecting the writes is what the model is fast for: a handler that writes a field of each of 3,000 rows of a list tells that list once, in about 3 ms, where JSONModel checks all bindings 3,000 times and takes seconds.
 
-**What to do.** Write the dependent values in one handler, in the order they should win, or create the model with `syncUpdates`: handlers then run in JSONModel's order.
+**What to do.** Write the dependent values in one handler, in the order they should win, and let no other change handler write one of them (its write comes later and wins), or create the model with `syncUpdates`: handlers then run in JSONModel's order.
 
-Handlers that answer every update with a write never come to an end. JSONModel overflows the stack there; SignalModel stops after 100,000 rounds, logs an error and drops the updates that are still queued.
+Handlers that answer every update with a write never come to an end. JSONModel overflows the stack there, after about a thousand of them. SignalModel stops when the chain of updates, each caused by the handler of the one before, is 10,000 long: it logs an error and drops the updates that are still queued. A handler that writes a lot, like one that loops over all rows, is no such chain.
 
 ### A control setter right after a model write
 
@@ -119,6 +119,8 @@ model.setProperty("/selected", 1); // the model still holds 1: nothing is writte
 
 Write the selection a microtask after the rows, or create the model with `syncUpdates`.
 
+A view or dialog that is destroyed in the task of a write takes its controls along before they have heard of it: a table that would have cleared its bound selection inside the write no longer does, and the old index stays in the model. Destroy the view a microtask later, or reset such values in the code that destroys it.
+
 Other controls and handlers that act between two writes of JSONModel are in the same position: a `sap.m.MultiComboBox` whose items and selected keys are written one after the other (also in two models), an `sap.m.Input` whose text and `selectedKey` are, a change handler that resets a flag the second write sets (the handler runs after both writes here and its reset wins), a `sap.m.List` whose `updateFinished` handler unbinds a detail area (it runs after the controls of that area have rendered, so a `sap.m.Select` there can write its first key into the row that moved under it).
 
 A change handler that writes while the bindings of a view are created is in the same position: a control that is set up right after it (a `MultiComboBox` receiving its items) has not heard of that write yet and can write its own value over it.
@@ -136,11 +138,11 @@ With this option a write of the model updates the bindings before it returns, as
 
 What it costs: writes are no longer collected. A loop of 1,000 writes to a path updates its bindings 1,000 times and runs a computed that reads it as often, where the default does both once. A write still reaches only the bindings at, above and below its path, not every binding of the model.
 
-What stays as described on this page: an error of a formatter or change handler, which is logged and not thrown out of `setProperty`. Change handlers that write are followed inside the write, each write telling the bindings of its own model as in JSONModel. Every handler that writes while another one runs adds a level, also one handler per row of a list. Beyond 500 levels a write returns before its bindings are updated; they follow when the handlers above it return, still inside the first write. JSONModel overflows the stack at about that depth. A write at the top, outside any handler, also delivers what is queued for other SignalModels. A handler that calls `model.refresh()` while the bindings are told makes the bindings after it hear in the order of that refresh, which can differ from JSONModel's when two of them write the same path.
+What stays as described on this page: an error of a formatter or change handler, which is logged and not thrown out of `setProperty`. Change handlers that write are followed inside the write, each write telling the bindings of its own model as in JSONModel. Every handler that writes while another one runs adds a level, also one handler per row of a list. Beyond 500 levels a write returns before its bindings are updated; they follow when the handlers above it return, still inside the first write. JSONModel overflows the stack at a thousand or so, fewer with controls. A write at the top, outside any handler, also delivers what is queued for other SignalModels. A handler that calls `model.refresh()` while the bindings are told makes the bindings after it hear in the order of that refresh, which can differ from JSONModel's when two of them write the same path.
 
 ## Change events for objects
 
-A binding on an object or array fires a change event whenever something below it is written through the model. JSONModel fires only when a deep comparison finds a difference, and its binding holds the same object as the model, so it usually finds none. A formatter or expression that reads from a bound object (`{= Object.keys(${/obj}).length }`) therefore shows the new content with SignalModel and can keep the old text with JSONModel.
+A binding on an object or array fires a change event whenever something at or below it is written through the model, also an equal array or the same one again. JSONModel fires only when a deep comparison finds a difference, and its binding holds the same object as the model, so it usually finds none. A formatter or expression that reads from a bound object (`{= Object.keys(${/obj}).length }`) therefore shows the new content with SignalModel and can keep the old text with JSONModel.
 
 This is the one difference that is an improvement for most code: what is shown is never stale. Matching JSONModel would mean keeping a deep copy of every bound object and comparing it on every write below, to end up with fewer and sometimes missing updates. What can surprise is a change handler on an object binding that runs more often.
 

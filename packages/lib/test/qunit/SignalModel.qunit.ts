@@ -1533,21 +1533,31 @@ QUnit.module(
         const results: unknown[][] = [];
         for (const Model of [JSONModel, SignalModel]) {
           const tags = Object.assign(["x", "y"], { total: 2, meta: { page: 1, size: 20 } });
-          const model = new Model({ tags, plain: ["x"] } as Record<string, unknown>);
+          const odd = Object.assign(["x"], { "-1": "neg", "1.5": "half" });
+          const model = new Model({ tags, odd, plain: ["x"] } as Record<string, unknown>);
           model.setData(
             {
               tags: Object.assign(["z"], { meta: { page: 2 } }),
+              odd: ["y"],
               plain: Object.assign(["x"], { total: 3 }),
             },
             true,
           );
           const merged = model.getProperty("/tags") as string[] & { total: number; meta: object };
           const plain = model.getProperty("/plain") as string[] & { total: number };
-          results.push([[...merged], merged.total, merged.meta, plain.total]);
+          const kept = model.getProperty("/odd") as Record<string, unknown>;
+          results.push([
+            [...merged],
+            merged.total,
+            merged.meta,
+            plain.total,
+            kept["-1"],
+            kept["1.5"],
+          ]);
           model.destroy();
         }
         assert.deepEqual(results[1], results[0], "as JSONModel");
-        assert.deepEqual(results[1], [["z", "y"], 2, { page: 2, size: 20 }, 3]);
+        assert.deepEqual(results[1], [["z", "y"], 2, { page: 2, size: 20 }, 3, "neg", "half"]);
       },
     );
   },

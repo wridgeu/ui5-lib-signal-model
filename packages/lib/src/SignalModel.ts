@@ -62,7 +62,8 @@ function depthOf(path: string): number {
 /** Whether an array holds more than its elements, like a `total` set on it. */
 function hasNamedKeys(array: unknown[]): boolean {
   for (const key in array) {
-    if (String(Number(key)) !== key) return true;
+    // An array index, as the language defines it: "-1", "1.5" and "4294967295" are names
+    if (String(Number(key) >>> 0) !== key || key === "4294967295") return true;
   }
   return false;
 }
