@@ -1307,7 +1307,7 @@ async function runSeed(seed: number, steps: number, mode: Mode): Promise<string>
 
 QUnit.module("Parity fuzz (JSONModel as oracle)", () => {
   // 8 seeds with every test run. Many: `npm run fuzz` (FUZZ_FROM, FUZZ_COUNT), also as the
-  // workflow fuzz.yml, started by hand. In the browser: ?fuzzFrom=11&fuzzCount=25 on the test page
+  // workflow fuzz.yml when a pull request is opened. In the browser: ?fuzzFrom=11&fuzzCount=25 on the test page
   const query = new URLSearchParams(location.search);
   const from = Number(query.get("fuzzFrom") ?? 1);
   const count = Number(query.get("fuzzCount") ?? 8);
