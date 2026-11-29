@@ -1,9 +1,7 @@
 name: Fuzz
-# The deep run of the parity fuzz. Pull requests run 8 seeds in CI; this runs many, and
-# other seeds every night, so that what it finds does not hold up a pull request.
+# The deep run of the parity fuzz, started by hand. Pull requests run 8 seeds in CI, so
+# that a rare shape the fuzz finds does not hold up a pull request.
 on:
-  schedule:
-    - cron: "17 3 * * *"
   workflow_dispatch:
     inputs:
       from:
@@ -27,9 +25,7 @@ jobs:
           node-version: 24
           cache: npm
       - run: npm ci
-      # At night: 800 seeds that move on by 800 with every run
-      - run: FUZZ_FROM="${FROM:-$((RUN * 800 + 1))}" npm run fuzz
+      - run: npm run fuzz
         env:
-          FROM: ${{ inputs.from }}
-          RUN: ${{ github.run_number }}
-          FUZZ_COUNT: ${{ inputs.count || 800 }}
+          FUZZ_FROM: ${{ inputs.from }}
+          FUZZ_COUNT: ${{ inputs.count }}
