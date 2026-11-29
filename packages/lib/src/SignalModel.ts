@@ -804,9 +804,11 @@ export default class SignalModel<T extends object = Record<string, unknown>> ext
     return true;
   }
 
-  /** With the `syncUpdates` option: the bindings are updated before the write returns. */
+  /** With the `syncUpdates` option, the bindings are updated before the write returns. */
   private _told(): void {
-    if (this.syncUpdates) flushNow(true);
+    // Also while the bindings are told: the write of a change handler is delivered before
+    // it returns, as in JSONModel, so that handlers run in the order they do there
+    if (this.syncUpdates || isFlushing()) flushNow(true);
   }
 
   private _bulkSyncTimer: ReturnType<typeof setTimeout> | null = null;
@@ -1703,17 +1705,17 @@ export default class SignalModel<T extends object = Record<string, unknown>> ext
       ) {
         const merged: unknown[] = oldValue.slice();
         const byKey = merged as unknown as Record<string, unknown>;
-        for (const index in newValue) {
-          if (newValue[index] !== undefined && index !== "__proto__") {
-            byKey[index] = newValue[index];
-          }
+        // What an array holds besides its elements, as JSONModel's merge copies it
+        for (const name in oldValue) {
+          if (!(name in merged)) byKey[name] = oldValue[name];
         }
-        if (
-          merged.length === oldValue.length &&
-          merged.every((item, index) => Object.is(item, oldValue[index]))
-        ) {
-          continue;
+        let differs = false;
+        for (const name in newValue) {
+          if (newValue[name] === undefined || name === "__proto__") continue;
+          differs ||= !Object.is(byKey[name], newValue[name]);
+          byKey[name] = newValue[name];
         }
+        if (!differs) continue;
         newValue = merged;
         replaced = true;
       }

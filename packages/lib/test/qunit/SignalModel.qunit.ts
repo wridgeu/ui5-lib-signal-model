@@ -1526,5 +1526,23 @@ QUnit.module(
       assert.deepEqual(rows, [{ n: 2 }]);
       model.destroy();
     });
+
+    QUnit.test(
+      "a merge keeps what an array of plain values holds besides its elements",
+      (assert) => {
+        const results: unknown[][] = [];
+        for (const Model of [JSONModel, SignalModel]) {
+          const tags = Object.assign(["x", "y"], { total: 2 });
+          const model = new Model({ tags, plain: ["x"] } as Record<string, unknown>);
+          model.setData({ tags: ["z"], plain: Object.assign(["x"], { total: 3 }) }, true);
+          const merged = model.getProperty("/tags") as string[] & { total: number };
+          const plain = model.getProperty("/plain") as string[] & { total: number };
+          results.push([[...merged], merged.total, plain.total]);
+          model.destroy();
+        }
+        assert.deepEqual(results[1], results[0], "as JSONModel");
+        assert.deepEqual(results[1], [["z", "y"], 2, 3]);
+      },
+    );
   },
 );

@@ -657,4 +657,34 @@ QUnit.module("Configuration Modes", () => {
       assert.deepEqual(seen, ["written", "written", "written"], "JSONModel, default, syncUpdates");
     },
   );
+
+  QUnit.test("handlers that write run in JSONModel's order", async (assert) => {
+    const ends: unknown[] = [];
+    for (const model of [
+      new JSONModel({ region: "", town: "", step: 0 }),
+      new SignalModel({ region: "", town: "", step: 0 }),
+      new SignalModel({ region: "", town: "", step: 0 }, { syncUpdates: true }),
+    ]) {
+      let armed = false;
+      const region = model.bindProperty("/region");
+      region.attachChange(() => {
+        if (!armed) return;
+        model.setProperty("/town", "paris");
+        // After the handler of the town, as the write above has told it
+        model.setProperty("/step", 2);
+      });
+      region.initialize();
+      const town = model.bindProperty("/town");
+      town.attachChange(() => {
+        if (armed) model.setProperty("/step", 3);
+      });
+      town.initialize();
+      armed = true;
+      model.setProperty("/region", "idf");
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      ends.push(model.getProperty("/step"));
+      model.destroy();
+    }
+    assert.deepEqual(ends, [2, 2, 2], "JSONModel, default, syncUpdates");
+  });
 });
