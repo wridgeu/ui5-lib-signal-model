@@ -131,7 +131,7 @@ export default class SignalPropertyBinding extends ClientPropertyBinding {
    * asynchronous write the model has not told of yet is not in it, as in JSONModel.
    */
   private _hear(): void {
-    if (this._isDirectSignal && this._subscribedPath) {
+    if (this._subscribedPath) {
       let value: unknown;
       try {
         value = this.oModel._getSignal(this._subscribedPath).get();
@@ -139,10 +139,12 @@ export default class SignalPropertyBinding extends ClientPropertyBinding {
         // A computed that fails
         return;
       }
-      this._checkUpdateFromSignal(value);
-    } else {
-      this.checkUpdate();
+      if (this._isDirectSignal) {
+        this._checkUpdateFromSignal(value);
+        return;
+      }
     }
+    this.checkUpdate();
   }
 
   /** As in JSONModel, a write from before is told before the binding is suspended. */
@@ -234,7 +236,7 @@ export default class SignalPropertyBinding extends ClientPropertyBinding {
     const propName = self.sPath.substring(self.sPath.lastIndexOf("/") + 1);
     this._isDirectSignal =
       propName !== "__name__" &&
-      this.oModel._plainReads &&
+      this.oModel._plainReads() &&
       this.oModel._getExactSignal(resolvedPath) === signal;
 
     // The model tells the bindings on a state signal itself; only a computed needs a watcher

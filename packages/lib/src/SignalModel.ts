@@ -164,12 +164,15 @@ export default class SignalModel<T extends object = Record<string, unknown>> ext
   private strictLeafCheck: boolean;
   private syncUpdates: boolean;
   /**
-   * Whether no subclass has overridden how the model reads: only then may a binding take
-   * the value of a signal for what getProperty() returns.
+   * Whether nothing has overridden how the model reads: only then may a binding take the
+   * value of a signal for what getProperty() returns. Asked when a binding subscribes, as
+   * a class field or a patch arrives after the constructor.
    *
    * @internal
    */
-  _plainReads: boolean;
+  _plainReads(): boolean {
+    return this.getProperty === baseGetProperty && this._getObject === baseGetObject;
+  }
   private observe: boolean;
   private _importChain: Promise<void> = Promise.resolve();
   private _abortController: AbortController | null = new AbortController();
@@ -195,9 +198,6 @@ export default class SignalModel<T extends object = Record<string, unknown>> ext
     this.strictLeafCheck = settings.strictLeafCheck ?? false;
     this.observe = settings.observe ?? false;
     this.syncUpdates = false;
-    this._plainReads =
-      this.getProperty === SignalModel.prototype.getProperty &&
-      this._getObject === SignalModel.prototype._getObject;
 
     if (typeof dataOrUrl === "string") {
       this.oData = {} as T;
@@ -836,7 +836,8 @@ export default class SignalModel<T extends object = Record<string, unknown>> ext
   /** For a signal: a computed above its path that fails leaves it nothing to hold. */
   private readonly _readPath = (path: string): unknown => {
     try {
-      return this._getObject(path);
+      // The data, not what an override makes of it: a write is compared with it
+      return baseGetObject.call(this, path);
     } catch {
       return undefined;
     }
@@ -1243,7 +1244,7 @@ export default class SignalModel<T extends object = Record<string, unknown>> ext
     }
 
     const computed = this.registry.hasComputeds && this.registry.getComputed(path);
-    return computed || this.registry.getOrCreate(path, this._getObject(path), pin);
+    return computed || this.registry.getOrCreate(path, baseGetObject.call(this, path), pin);
   }
 
   /** Per computed: its dependencies, and the state signals among them that it keeps alive */
@@ -1584,7 +1585,7 @@ export default class SignalModel<T extends object = Record<string, unknown>> ext
     // Notified here, because strictLeafCheck can still reject the write itself.
     // Bindings below a created object showed the null that was there before.
     if (createdAt && this.registry.size > 0) {
-      this.registry.set(createdAt, this._getObject(createdAt));
+      this.registry.set(createdAt, baseGetObject.call(this, createdAt));
       this._invalidateParentSignals(createdAt);
       this.registry.invalidateChildren(createdAt, this._readPath);
     }
@@ -1863,3 +1864,8 @@ export default class SignalModel<T extends object = Record<string, unknown>> ext
     super.destroy();
   }
 }
+
+// eslint-disable-next-line @typescript-eslint/unbound-method -- compared, and called with the model
+const baseGetProperty = SignalModel.prototype.getProperty;
+// eslint-disable-next-line @typescript-eslint/unbound-method -- as above
+const baseGetObject = SignalModel.prototype._getObject;

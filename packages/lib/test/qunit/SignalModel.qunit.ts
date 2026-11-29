@@ -1613,5 +1613,64 @@ QUnit.module(
         assert.deepEqual(seen, ["BOLT", "GEAR", "BOLT", "GEAR"], "JSONModel, SignalModel");
       },
     );
+
+    QUnit.test(
+      "a read override that arrives after the constructor, or changes the value",
+      async (assert) => {
+        const seen: unknown[] = [];
+        for (const Model of [JSONModel, SignalModel]) {
+          // A class field is assigned after the constructor of the base class
+          class Tenfold extends (Model as typeof JSONModel) {
+            getProperty = (path: string, context?: object): unknown => {
+              const base = Model.prototype.getProperty as (
+                path: string,
+                context?: object,
+              ) => unknown;
+              const value = base.call(this, path, context);
+              return typeof value === "number" ? value * 10 : value;
+            };
+          }
+          class Negated extends (Model as typeof JSONModel) {
+            _getObject(path: string, context?: object): unknown {
+              // @ts-expect-error -- protected in UI5, not in the types
+              const value: unknown = super._getObject(path, context);
+              return typeof value === "number" ? -value : value;
+            }
+          }
+          for (const [model, next] of [
+            [new Tenfold({ n: 1 }), 2],
+            // What the override has returned so far is new as data
+            [new Negated({ n: 5 }), -5],
+          ] as const) {
+            const binding = model.bindProperty("/n");
+            binding.attachChange(() => seen.push(binding.getValue()));
+            binding.initialize();
+            model.setProperty("/n", next);
+            await new Promise((resolve) => setTimeout(resolve, 0));
+            model.destroy();
+          }
+        }
+        assert.deepEqual(seen, [10, 20, -5, 5, 10, 20, -5, 5], "JSONModel, SignalModel");
+      },
+    );
+
+    QUnit.test("filter() and sort() tell the writes from before first", (assert) => {
+      const model = new SignalModel({ rows: [{ on: true }, { on: true }] });
+      const row = model.bindProperty("/rows/0/on");
+      let told = 0;
+      row.attachChange(() => told++);
+      row.initialize();
+      told = 0;
+      const list = model.bindList("/rows");
+      list.attachChange(() => {});
+      list.initialize();
+      model.setProperty("/rows/0/on", false);
+      list.filter([]);
+      assert.strictEqual(told, 1, "filter");
+      model.setProperty("/rows/0/on", true);
+      list.sort([]);
+      assert.strictEqual(told, 2, "sort");
+      model.destroy();
+    });
   },
 );

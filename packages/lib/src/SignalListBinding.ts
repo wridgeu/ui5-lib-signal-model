@@ -6,7 +6,7 @@ import deepExtend from "sap/base/util/deepExtend";
 import extend from "sap/base/util/extend";
 import { Signal } from "signal-polyfill";
 import type SignalModel from "./SignalModel";
-import { scheduleFlush, cancelFlush, isQueued, teardownWatcher } from "./FlushQueue";
+import { scheduleFlush, cancelFlush, flushNow, isQueued, teardownWatcher } from "./FlushQueue";
 
 // Runtime properties/methods not exposed by @openui5/types.
 // getResolvedPath, isRelative are on the public API and don't need casting.
@@ -423,5 +423,20 @@ export default class SignalListBinding extends ClientListBinding {
   override destroy(): void {
     this.unsubscribe();
     super.destroy();
+  }
+
+  /**
+   * filter() and sort() fire their change event at once, and a list rebuilds its items in
+   * it. A write from before is told first, as JSONModel has done by then: an item would
+   * hear of it with the row it has moved to.
+   */
+  override filter(...args: Parameters<ClientListBinding["filter"]>): this {
+    flushNow();
+    return super.filter(...args);
+  }
+
+  override sort(...args: Parameters<ClientListBinding["sort"]>): this {
+    flushNow();
+    return super.sort(...args);
   }
 }
