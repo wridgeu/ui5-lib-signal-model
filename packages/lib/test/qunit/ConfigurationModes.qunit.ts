@@ -528,4 +528,133 @@ QUnit.module("Configuration Modes", () => {
       model.destroy();
     },
   );
+
+  QUnit.test(
+    "the write of a change handler is told before the bindings after it",
+    async (assert) => {
+      const seen: unknown[] = [];
+      for (const model of [
+        new JSONModel({ cat: "a", key: "old", opts: 1 }),
+        new SignalModel({ cat: "a", key: "old", opts: 1 }),
+        new SignalModel({ cat: "a", key: "old", opts: 1 }, { syncUpdates: true }),
+      ]) {
+        const key = model.bindProperty("/key");
+        let shown: unknown;
+        key.attachChange(() => (shown = key.getValue()));
+        key.initialize();
+        const cat = model.bindProperty("/cat");
+        let armed = false;
+        cat.attachChange(() => {
+          if (armed) model.setProperty("/key", "new");
+        });
+        cat.initialize();
+        const opts = model.bindProperty("/opts");
+        opts.attachChange(() => {
+          if (armed) seen.push(shown);
+        });
+        opts.initialize();
+        armed = true;
+        model.setData({ cat: "b", opts: 2 }, true);
+        await new Promise((resolve) => setTimeout(resolve, 20));
+        model.destroy();
+      }
+      assert.deepEqual(seen, ["new", "new", "new"], "JSONModel, default, syncUpdates");
+    },
+  );
+
+  QUnit.test("syncUpdates: a long chain started by a handler of another model", async (assert) => {
+    const count = 450;
+    const data: Record<string, number> = {};
+    for (let i = 0; i <= count; i++) data[`p${i}`] = 0;
+    const chain = new SignalModel<Record<string, unknown>>(data, { syncUpdates: true });
+    for (let i = 0; i < count; i++) {
+      const binding = chain.bindProperty(`/p${i}`);
+      binding.attachChange(() => chain.setProperty(`/p${i + 1}`, 1));
+      binding.initialize();
+    }
+    const other = new SignalModel<Record<string, unknown>>({ go: 0 });
+    const starter = other.bindProperty("/go");
+    let after: unknown;
+    starter.attachChange(() => {
+      chain.setProperty("/p0", 1);
+      after = chain.getProperty(`/p${count}`);
+    });
+    starter.initialize();
+    other.setProperty("/go", 1);
+    await Promise.resolve();
+    assert.strictEqual(after, 1, "all of it inside the write of the handler");
+    chain.destroy();
+    other.destroy();
+  });
+
+  QUnit.test(
+    "a handler's write to another model is told before the bindings that wait",
+    async (assert) => {
+      const seen: unknown[] = [];
+      for (const [data, view] of [
+        [new JSONModel({ rows: 1, opts: 1 }), new JSONModel({ key: "old" })],
+        [new SignalModel({ rows: 1, opts: 1 }), new SignalModel({ key: "old" })],
+        [
+          new SignalModel({ rows: 1, opts: 1 }, { syncUpdates: true }),
+          new SignalModel({ key: "old" }, { syncUpdates: true }),
+        ],
+      ]) {
+        // The binding of the other model is the last to get its handler
+        const rows = data.bindProperty("/rows");
+        rows.attachChange(() => view.setProperty("/key", "new"));
+        rows.initialize();
+        const opts = data.bindProperty("/opts");
+        let armed = false;
+        opts.attachChange(() => {
+          if (armed) seen.push(shown);
+        });
+        opts.initialize();
+        const key = view.bindProperty("/key");
+        let shown: unknown;
+        key.attachChange(() => (shown = key.getValue()));
+        key.initialize();
+        view.setProperty("/key", "old");
+        armed = true;
+        (data as JSONModel).setData({ rows: 2, opts: 2 });
+        await new Promise((resolve) => setTimeout(resolve, 20));
+        data.destroy();
+        view.destroy();
+      }
+      assert.deepEqual(seen, ["new", "new", "new"], "JSONModel, default, syncUpdates");
+    },
+  );
+
+  QUnit.test(
+    "a control's write during the round is told to the bindings after it",
+    async (assert) => {
+      const seen: unknown[] = [];
+      for (const model of [
+        new JSONModel({ a: 1, x: "old", d: 1 }),
+        new SignalModel({ a: 1, x: "old", d: 1 }),
+        new SignalModel({ a: 1, x: "old", d: 1 }, { syncUpdates: true }),
+      ]) {
+        let armed = false;
+        const a = model.bindProperty("/a");
+        a.attachChange(() => {
+          // As a control writes: asynchronously
+          if (armed) model.setProperty("/x", "written", undefined, true);
+        });
+        a.initialize();
+        const x = model.bindProperty("/x");
+        let shown: unknown;
+        x.attachChange(() => (shown = x.getValue()));
+        x.initialize();
+        const d = model.bindProperty("/d");
+        d.attachChange(() => {
+          if (armed) seen.push(shown);
+        });
+        d.initialize();
+        armed = true;
+        model.setData({ a: 2, d: 2 }, true);
+        await new Promise((resolve) => setTimeout(resolve, 20));
+        model.destroy();
+      }
+      assert.deepEqual(seen, ["written", "written", "written"], "JSONModel, default, syncUpdates");
+    },
+  );
 });

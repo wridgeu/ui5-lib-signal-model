@@ -9,6 +9,7 @@ import SignalRegistry, { type Subscriber } from "./SignalRegistry";
 import {
   cancelFlush,
   flushNow,
+  isFlushing,
   isQueued,
   nextOrder,
   scheduleFlush,
@@ -747,6 +748,11 @@ export default class SignalModel<T extends object = Record<string, unknown>> ext
     if (asyncUpdate && this.observe && Object.getOwnPropertyDescriptor(parent, propertyName)?.set) {
       asyncUpdate = false;
     }
+    // While the bindings are being told, JSONModel's later ones read the data as it is,
+    // so they show the write of a control at once. Controls rely on it: a RadioButton that
+    // another control has just deselected would deselect its group when it renders.
+    const during = asyncUpdate && isFlushing();
+    if (during) asyncUpdate = false;
     // Only a write that takes place tells the asynchronous writes so far
     if (!asyncUpdate) this._syncPending();
     // Also to a truthy primitive, as in JSONModel: the assignment throws a TypeError
@@ -794,7 +800,7 @@ export default class SignalModel<T extends object = Record<string, unknown>> ext
       }
     }
 
-    if (!asyncUpdate) this._told();
+    if (!asyncUpdate && !during) this._told();
     return true;
   }
 

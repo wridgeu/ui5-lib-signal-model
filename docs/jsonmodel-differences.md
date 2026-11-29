@@ -24,6 +24,7 @@ After `setData(data, true)` or `mergeProperty` the data equals JSONModel's: same
 
 - `getData()` returns the same object as before the merge.
 - An object you passed to `setData` or `setProperty` earlier is merged into.
+- So is an array a control has written and still holds. A `sap.m.MultiComboBox` keeps the array it wrote to `selectedKeys`; when a merge changes those keys and the items at once, and the control's `items` are bound before its `selectedKeys`, it ends with the old and the new keys where JSONModel ends with the old ones. Neither keeps the merged selection. Bind `selectedKeys` first, as most views do, and both models agree.
 - Data that cannot be changed in place is rebuilt, as JSONModel does with all data: a class instance as root, or a frozen object. `setData(data, true)` finds a frozen object anywhere in the data when it looks for `undefined`; `mergeProperty` rebuilds only when it has to write to one. `getData()` is a new object then, and every binding checks its value, so bindings on objects fire.
 - SignalModel looks for `undefined` only when something was written through the model that can hold it (new data, an object, `undefined`, a `length`) or after `refresh()`. JSONModel passes over all data on every merge (about 18 ms for 20,000 rows), SignalModel only when it has to (about 1 ms then, about 30 µs otherwise). `mergeProperty` looks only below its path and cannot clear that state for the whole model, so it passes over the data below its path on each call until a `setData(data, true)` has run. So a key holding `undefined` that you assigned to `getData()` directly survives a merge until `refresh()` is called.
 
@@ -52,7 +53,7 @@ await Promise.resolve();
 text.getText(); // "Bob"
 ```
 
-The order of the change events is JSONModel's: the bindings are told in the order in which they got their first change handler. Controls rely on it. A `sap.m.MultiComboBox`, for one, has to hear of its selected keys before its items, or it writes the old keys back. What differs is what one round covers: all writes until the microtask, where JSONModel has a round per write. A control that reads one binding while it handles the event of another, like `sap.m.ComboBox` with the text of its selected item, can therefore end with another text when several of its bindings change in one task.
+The order of the change events is JSONModel's: the bindings are told in the order in which they got their first change handler. Controls rely on it. A `sap.m.MultiComboBox`, for one, has to hear of its selected keys before its items, or it writes the old keys back. A write made while the bindings are told, by a change handler or by a control that writes its value back, is told in the same round: first to the bindings of the model it wrote to, in that order, then to those still waiting. What differs is what one round covers: all writes until the microtask, where JSONModel has a round per write. A control that reads one binding while it handles the event of another, like `sap.m.ComboBox` with the text of its selected item, can therefore end with another text when several of its bindings change in one task.
 
 A binding that lost its last change handler and gets one again has missed the writes in between. JSONModel's binding notices at the next write anywhere in the model, SignalModel's in the next microtask after the handler is attached. A list binding fires then if a merge took place in between, also when that merge did not change its rows, and once more at the next change in one of its rows. A write in the same task as the removal of the last handler reaches the binding, but not that handler. A `setValue` on a binding that has not caught up yet is compared with the value the model holds; JSONModel compares with the stale one and may drop the write. The same holds after the `refresh()` of any binding, which tells the asynchronous writes so far.
 
@@ -86,6 +87,19 @@ This holds for every bound property of a control: `CheckBox.setSelected`, `Selec
 
 **What to do.** Write the value to the model: `model.setProperty("/name", "Bob")` is the last write in both models. Where the code has to go through the control, wait for the bindings first (`await Promise.resolve()`), or create the model with `syncUpdates`.
 
+The same holds where the control acts by itself between two model writes of one task. A `sap.ui.table.Table` with a bound `selectedIndex` clears its selection when its rows change and writes `-1`:
+
+```js
+model.setProperty("/rows", newRows);
+model.setProperty("/selected", 1); // the model still holds 1: nothing is written
+// A microtask later the table gets its rows, clears the selection and writes -1.
+// With JSONModel the table has cleared it inside the first write, and the second sets 1.
+```
+
+Write the selection a microtask after the rows, or create the model with `syncUpdates`.
+
+A change handler that writes while the bindings of a view are created is in the same position: a control that is set up right after it (a `MultiComboBox` receiving its items) has not heard of that write yet and can write its own value over it.
+
 ### `syncUpdates`: bindings update inside the write
 
 ```js
@@ -99,13 +113,15 @@ With this option a write of the model updates the bindings before it returns, as
 
 What it costs: writes are no longer collected. A loop of 1,000 writes to a path updates its bindings 1,000 times and runs a computed that reads it as often, where the default does both once. A write still reaches only the bindings at, above and below its path, not every binding of the model.
 
-What stays as described on this page: an error of a formatter or change handler, which is logged and not thrown out of `setProperty`. An asynchronous write that a change handler makes reaches the other bindings in its timer; in JSONModel those that are checked after that handler show it at once. Change handlers that write are followed inside the write. Beyond 100 writes nested in one another, a write returns before its bindings are updated; they follow when the handlers above it return, still inside the first write. The updates queued for other SignalModels are delivered along.
+What stays as described on this page: an error of a formatter or change handler, which is logged and not thrown out of `setProperty`. Change handlers that write are followed inside the write. Beyond 100 writes nested in one another, a write returns before its bindings are updated; they follow when the handlers above it return, still inside the first write. The updates queued for other SignalModels are delivered along.
 
 ## Change events for objects
 
 A binding on an object or array fires a change event whenever something below it is written through the model. JSONModel fires only when a deep comparison finds a difference, and its binding holds the same object as the model, so it usually finds none. A formatter or expression that reads from a bound object (`{= Object.keys(${/obj}).length }`) therefore shows the new content with SignalModel and can keep the old text with JSONModel.
 
 This is the one difference that is an improvement for most code: what is shown is never stale. Matching JSONModel would mean keeping a deep copy of every bound object and comparing it on every write below, to end up with fewer and sometimes missing updates. What can surprise is a change handler on an object binding that runs more often.
+
+One case is as in JSONModel: an asynchronous write (the write of a control) followed by `model.refresh()` in the same task gives the object binding no event, because the refresh takes the place of the update the write would have sent.
 
 **What to do.** If a handler should run only for one value, bind that value instead of its parent. If it should run only when the content really differs, compare in the handler. A handler that writes below the object it is bound to triggers itself, so write only when the value differs.
 
@@ -191,7 +207,7 @@ With the `observe` option (JSONModel's `bObserve`) both models put getters and s
 
 A key added by a direct assignment and a `push` are not observed in either model; call `refresh()` after those.
 
-An asynchronous `setProperty`, which is what a control writes with, tells the bindings like a synchronous one when the property is observed (a key that the write creates is told in the timer, as in JSONModel): in the microtask, or inside the write with `syncUpdates`. JSONModel's observed setter checks all bindings inside the write there.
+An asynchronous `setProperty`, which is what a control writes with, tells the bindings like a synchronous one when the property is observed (a key that the write creates is told in the timer, as in JSONModel): in the microtask, or inside the write with `syncUpdates`. JSONModel's observed setter checks all bindings inside the write there. When a control writes again inside that check, JSONModel's binding is left with the outer value, which the model no longer holds, and the next check sends the control a change. A `sap.m.Input` with suggestions clears its `selectedKey` that way after a `setData` that replaces its items; with SignalModel it keeps the key.
 
 ## Not an instance of JSONModel
 

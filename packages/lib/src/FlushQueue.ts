@@ -7,6 +7,7 @@ import { Signal } from "signal-polyfill";
 export interface FlushableBinding {
   watcher: Signal.subtle.Watcher | null;
   checkUpdate(forceUpdate?: boolean): void;
+  getModel?(): unknown;
   /** See nextOrder() */
   _order?: number;
   _checkUpdateFromSignal?(value: unknown): void;
@@ -29,10 +30,13 @@ export interface FlushableBinding {
 let pendingUpdates = new Map<FlushableBinding, Signal.State<unknown> | Signal.Computed<unknown>>();
 let flushScheduled = false;
 /**
- * The batches being processed, so that cancelFlush() also reaches bindings queued in them.
- * More than one when a handler writes to a model that delivers inside its writes.
+ * The batch being delivered, so that cancelFlush() also reaches the bindings in it. Its
+ * bindings wait in a line per model, the next one last; a binding removed from the batch
+ * stays in its line and is skipped. The model whose turn it is comes last.
  */
-const flushing: (typeof pendingUpdates)[] = [];
+let running: typeof pendingUpdates | undefined;
+const lines = new Map<unknown, FlushableBinding[]>();
+let turns: unknown[] = [];
 /** How deep flushNow() is nested in deliveries of its own */
 let nested = 0;
 
@@ -67,31 +71,84 @@ export function nextOrder(): number {
   return ++order;
 }
 
+const place = (binding: FlushableBinding): number => binding._order ?? 0;
+
+/**
+ * Takes what is queued into the running batch, as JSONModel would have told it: the
+ * bindings of a model in the order in which they got their first change handler, and a
+ * model that a change handler writes to before the rest of the others. Controls rely on
+ * it: a sap.m.MultiComboBox that hears of its items before its selected keys, or before
+ * the keys a handler has just set, writes the old keys back.
+ */
+function absorb(batch: typeof pendingUpdates): void {
+  const fresh = new Set<FlushableBinding[]>();
+  const written = new Set<unknown>();
+  for (const [b, s] of pendingUpdates) {
+    const model = b.getModel?.();
+    written.add(model);
+    if (!batch.has(b)) {
+      let line = lines.get(model);
+      if (!line) {
+        lines.set(model, (line = []));
+        fresh.add(line);
+      }
+      if (fresh.has(line)) {
+        line.push(b);
+      } else {
+        let low = 0;
+        let high = line.length;
+        while (low < high) {
+          const middle = (low + high) >> 1;
+          if (place(line[middle]) > place(b)) low = middle + 1;
+          else high = middle;
+        }
+        line.splice(low, 0, b);
+      }
+    }
+    batch.set(b, s);
+  }
+  // oxlint-disable-next-line unicorn/no-array-sort -- in place on purpose
+  for (const line of fresh) line.sort((a, b) => place(b) - place(a));
+  // The model written first is told first
+  turns = turns.filter((model) => !written.has(model));
+  const first = turns.length;
+  for (const model of written) turns.splice(first, 0, model);
+  pendingUpdates.clear();
+}
+
+/** The next binding of the model whose turn it is */
+function next(): FlushableBinding | undefined {
+  while (turns.length > 0) {
+    const model = turns[turns.length - 1];
+    const binding = lines.get(model)?.pop();
+    if (binding) return binding;
+    lines.delete(model);
+    turns.pop();
+  }
+  return undefined;
+}
+
 function flush(): void {
-  // Swap the map so new notifications during checkUpdate() are
-  // queued for the next flush cycle, not processed in this one.
-  const queued = pendingUpdates;
-  pendingUpdates = new Map();
-  // In the order in which JSONModel checks its bindings. A control relies on it: a
-  // sap.m.MultiComboBox that hears of its items before its selected keys writes the old
-  // keys back.
-  const batch =
-    queued.size > 1
-      ? // oxlint-disable-next-line unicorn/no-array-sort -- a copy already; toSorted() is too new for UI5's browsers
-        new Map([...queued].sort((a, b) => (a[0]._order ?? 0) - (b[0]._order ?? 0)))
-      : queued;
-  flushing.push(batch);
+  running = new Map();
   try {
-    deliver(batch);
+    deliver(running);
   } finally {
-    flushing.pop();
+    running = undefined;
+    lines.clear();
+    turns = [];
   }
 }
 
 function deliver(batch: typeof pendingUpdates): void {
-  // A binding destroyed or re-subscribed by an earlier update of this batch has been
-  // removed from it by cancelFlush(): its queued signal is no longer the one it shows.
-  for (const [b, s] of batch) {
+  for (;;) {
+    // Also what the update before has queued: in this flush, not in the next
+    if (pendingUpdates.size > 0) absorb(batch);
+    const b = next();
+    if (!b) return;
+    // A binding destroyed or re-subscribed by an earlier update has been removed from the
+    // batch by cancelFlush(): its queued signal is no longer the one it shows.
+    const s = batch.get(b);
+    if (!s) continue;
     // Delivered from here on: cancelFlush() no longer finds it queued
     batch.delete(b);
     let value: unknown;
@@ -135,10 +192,8 @@ function deliver(batch: typeof pendingUpdates): void {
  *   running, as the write of a change handler is delivered in JSONModel.
  */
 export function flushNow(inside = false): void {
-  if (flushing.length === 0) {
-    // What handlers queue beyond the depth below is delivered here, round by round.
-    // shortcut: handlers that still queue after 100 rounds are left to the microtask.
-    for (let round = 0; pendingUpdates.size > 0 && round < (inside ? 100 : 1); round++) flush();
+  if (!running) {
+    if (pendingUpdates.size > 0) flush();
     return;
   }
   // Every handler that writes adds a level, and the stack holds only so many: beyond this
@@ -146,17 +201,20 @@ export function flushNow(inside = false): void {
   if (!inside || nested >= 100) return;
   nested++;
   try {
-    // What still waits in the flushes that are running: JSONModel's write checks all
-    for (const batch of flushing) deliver(batch);
-    if (pendingUpdates.size > 0) flush();
+    deliver(running);
   } finally {
     nested--;
   }
 }
 
+/** Whether bindings are being told right now. */
+export function isFlushing(): boolean {
+  return running !== undefined;
+}
+
 /** Whether an update is queued for the binding. */
 export function isQueued(binding: FlushableBinding): boolean {
-  return pendingUpdates.has(binding) || flushing.some((batch) => batch.has(binding));
+  return pendingUpdates.has(binding) || !!running?.has(binding);
 }
 
 /**
@@ -168,7 +226,7 @@ export function isQueued(binding: FlushableBinding): boolean {
  */
 export function cancelFlush(binding: FlushableBinding): boolean {
   let queued = pendingUpdates.delete(binding);
-  for (const batch of flushing) queued = batch.delete(binding) || queued;
+  if (running?.delete(binding)) queued = true;
   // The watcher of a computed notifies once per watch(): without the delivery that would
   // have armed it again, it would stay silent for good
   if (queued) binding.watcher?.watch();
