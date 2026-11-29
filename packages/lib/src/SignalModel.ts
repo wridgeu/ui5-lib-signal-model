@@ -925,10 +925,12 @@ export default class SignalModel<T extends object = Record<string, unknown>> ext
   mergeProperty(path: string, value: unknown, context?: Context): boolean {
     this._writes++;
     this._merges++;
-    const resolvedPath = this._resolvePath(path, context);
-    if (!resolvedPath) {
+    const resolved = this._resolvePath(path, context);
+    if (!resolved) {
       return false;
     }
+    // Where setProperty() writes
+    const resolvedPath = resolved.includes("//") ? withoutEmptySegment(resolved) : resolved;
 
     // Root path: delegate to setData with merge
     if (resolvedPath === "/") {

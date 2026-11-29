@@ -287,9 +287,6 @@ export default class SignalPropertyBinding extends ClientPropertyBinding {
   setContext(context?: Context): void {
     const self = asInternal(this);
     if (self.oContext != context) {
-      // A write the binding has not heard of yet is told first, as JSONModel has done by
-      // now: the item of a list that moves to another row hears of its old row
-      if (cancelFlush(this)) this._hear();
       // Match ClientPropertyBinding: clear stale control messages before context switch
       const Messaging = sap.ui.require("sap/ui/core/Messaging") as
         | { removeMessages(messages: unknown[], keepMessages: boolean): void }

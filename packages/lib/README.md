@@ -203,19 +203,19 @@ model.createComputed("/total", ["/price"], (p) => p);
 An error thrown by a computed's function is not turned into a value:
 
 - `getProperty`, `getObject` and a new binding on the path rethrow the error until a dependency changes and the function succeeds again. This is how `Signal.Computed` behaves, and how JSONModel behaves when a formatter throws.
-- A binding that already shows a value keeps it. The error is logged, and other bindings update as usual. `model.refresh()` throws the error, as it throws the error of a change handler; the other bindings still update, in the next microtask. `refresh()`, `suspend()` and `resume()` of a binding on the failing computed throw it as well.
+- A binding that already shows a value keeps it. The error is logged, and other bindings update as usual. `model.refresh()` throws the error, as it throws the error of a change handler; the other bindings still update, in the next microtask. `refresh()` and `resume()` of a binding on the failing computed throw it as well.
 - `createComputed` runs the function once. If that first run throws, `createComputed` throws and nothing changes (after a `removeComputed`, the bindings keep following the data), so the function must handle the data the model holds at that moment (for example before `loadData` has finished).
 
 ### Creating, Removing and Redefining While Bound
 
 A `Signal.Computed` has a fixed function, so changing what a path derives means another signal object at that path. Whatever used the old one has to move to the new one. The model does that whenever `createComputed` or `removeComputed` is called:
 
-| What exists                                             | After `createComputed(path)`                             | After `removeComputed(path)`        |
-| ------------------------------------------------------- | -------------------------------------------------------- | ----------------------------------- |
-| Bindings on the path or below it (property, list, tree) | follow the computed, also if they were created before it | follow the model's data at the path |
-| Computeds that depend on the path or on a path below it | run again with the computed's value                      | run again with the model's data     |
+| What exists                                             | After `createComputed(path)`        | After `removeComputed(path)`        |
+| ------------------------------------------------------- | ----------------------------------- | ----------------------------------- |
+| Bindings on the path or below it (property, list, tree) | follow the computed                 | follow the model's data at the path |
+| Computeds that depend on the path or on a path below it | run again with the computed's value | run again with the model's data     |
 
-The bindings re-subscribe at once and check their value in the next microtask, so a control shows the new value without a write to one of the inputs.
+A binding on exactly the path makes `createComputed` throw, as described above, unless a computed was there before and has been removed. The bindings re-subscribe at once and check their value in the next microtask, so a control shows the new value without a write to one of the inputs.
 
 ```mermaid
 flowchart LR
@@ -337,6 +337,7 @@ The same operations run against both models in a randomized test, and UI5's own 
 - **A write into a prototype is refused.** `setProperty("/__proto__/x", 1)` returns `false`; JSONModel writes to `Object.prototype`.
 - **The `observe` option covers more.** A key created by `setProperty` is observed, a filled array hole stays visible, and data that refers to itself works. JSONModel loses updates or throws in these cases.
 - **It is not an instance of JSONModel.** SignalModel extends `ClientModel`, so `model instanceof JSONModel` and `isA("sap.ui.model.json.JSONModel")` are `false`.
+- **A context whose path has a doubled slash** (`/a//`) or is `""` is read as part of one absolute path, which stops at the empty segment; JSONModel reads the context first. Build context paths without a doubled slash.
 - **The second constructor argument is `true` or an options object.** JSONModel observes for anything truthy, also for a `settings` object next to a `uri` in the manifest; here that needs `observe: true`. A subclass must not use the names of the model's own fields (`registry`, `observe`, `syncUpdates`, `autoCreatePaths`, `strictLeafCheck`).
 
 Details, the reason for each and what to do about it: [Differences from JSONModel](https://github.com/wridgeu/ui5-lib-signal-model/blob/main/docs/jsonmodel-differences.md).

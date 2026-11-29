@@ -1673,29 +1673,54 @@ QUnit.module(
       model.destroy();
     });
 
-    QUnit.test("a binding hears of its old row before its context is switched", async (assert) => {
-      const seen: unknown[][] = [];
+    QUnit.test("an item that its list moves hears only of its new row", async (assert) => {
+      const rows = () => [{ n: "a" }, { n: "b" }, { n: "c" }];
+      const traces: unknown[][] = [];
       for (const model of [
-        new JSONModel({ rows: [{ on: true }, { on: true }] }),
-        new SignalModel({ rows: [{ on: true }, { on: true }] }),
+        new JSONModel({ rows: rows() }),
+        new SignalModel({ rows: rows() }),
+        new SignalModel({ rows: rows() }, { syncUpdates: true }),
       ]) {
         const events: unknown[] = [];
         const context = (path: string) => (model as JSONModel).createBindingContext(path)!;
-        const binding = model.bindProperty("on", context("/rows/0"));
-        binding.attachChange(() => events.push(binding.getValue()));
-        binding.initialize();
+        const item = model.bindProperty("n", context("/rows/2"));
+        const move = item as unknown as { setContext(to: object): void };
+        let armed = false;
+        // The list is told first, as the list of a control is, and moves its item
+        const list = model.bindList("/rows");
+        list.attachChange(() => {
+          if (armed) move.setContext(context("/rows/0"));
+        });
+        list.initialize();
+        item.attachChange(() => events.push(item.getValue()));
+        item.initialize();
         events.length = 0;
-        model.setProperty("/rows/0/on", false);
-        (binding as unknown as { setContext(to: object): void }).setContext(context("/rows/1"));
+        armed = true;
+        // One write from above: the old path of the item is gone, its row is now the first
+        (model as JSONModel).setProperty("/rows", [{ n: "c" }, { n: "a" }]);
         await new Promise((resolve) => setTimeout(resolve, 0));
-        seen.push(events);
+        traces.push([...events, item.getValue()]);
         model.destroy();
       }
-      assert.deepEqual(seen, [
-        [false, true],
-        [false, true],
-      ]);
+      assert.deepEqual(traces[0], ["c", "c"], "JSONModel: one event, for the row the item is on");
+      assert.deepEqual(traces[1], traces[0], "default");
+      assert.deepEqual(traces[2], traces[0], "syncUpdates");
     });
+
+    QUnit.test(
+      "mergeProperty() with an empty segment merges where setProperty() writes",
+      async (assert) => {
+        const model = new SignalModel<Record<string, unknown>>({ a: { q: 1 } });
+        const binding = model.bindProperty("/a/q");
+        binding.attachChange(() => {});
+        binding.initialize();
+        model.mergeProperty("//a", { q: "M" });
+        await Promise.resolve();
+        assert.deepEqual([model.getProperty("/a/q"), binding.getValue()], ["M", "M"]);
+        assert.strictEqual(model.getProperty("/q"), undefined, "not into the root");
+        model.destroy();
+      },
+    );
 
     QUnit.test(
       "a write through a path with an empty segment reaches the bindings",
