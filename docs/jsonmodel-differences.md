@@ -30,6 +30,7 @@ Parity is promised and tested for data as JSON has it: plain objects, arrays, st
 - **Data that is frozen or sealed**, as a whole or in parts.
 - **Keys that hold `undefined`:** which of them a merge keeps and which it drops.
 - **What `deepExtend` does besides merging.** JSONModel merges with it into a copy, which separates an object that the data holds at two paths into two. SignalModel merges in place and keeps it one.
+- **Data nested thousands of levels deep.** Both models overflow the stack in a merge of such data, at depths that differ (from about 2,300 levels here, 3,200 in JSONModel).
 - **Paths with a doubled slash**, beyond what [A context path with an empty segment](#a-context-path-with-an-empty-segment) describes.
 - **Change handlers that write more than 500 levels deep**, with `syncUpdates` or in writes that reach a list, see [`syncUpdates`](#syncupdates-bindings-update-inside-the-write).
 
@@ -275,7 +276,7 @@ SignalModel extends `sap.ui.model.ClientModel`, the base class of JSONModel, and
 A subclass works as one of JSONModel does: the constructor passes its data to `setData()`, and overrides of `setData`, `setProperty`, `loadData`, the `bind…` methods, `refresh` and `destroy` are called in the same places. Three things differ:
 
 - **Reads.** A model whose subclass overrides `getProperty()` or `_getObject()` is read through them by its property bindings whenever they are told, as in JSONModel. They are told of writes at, above and below their path: an override that calculates a value from other paths is not followed, see [Data changed without the model](#data-changed-without-the-model-needs-refresh). `getSignal()` and computeds see the data as it is stored, not what the override returns. An override that is put on the model after bindings were created is not seen by those bindings. Other overrides are not consulted on a write: a `checkUpdate()` of the model or of a binding subclass runs only for `refresh()`, and an overridden `_getValue()` of a property binding subclass is not called when its path is written: the binding takes the written value.
-- **Names.** The model keeps its own state in the fields `registry`, `observe`, `syncUpdates`, `autoCreatePaths` and `strictLeafCheck`, and in fields that start with an underscore. A subclass that defines a member of one of these names breaks the model. JSONModel uses none of them. Its own private fields `bObserve` and `pSequentialImportCompleted` do not exist here.
+- **Names.** The model keeps its own state in the fields `registry`, `observe`, `syncUpdates`, `autoCreatePaths` and `strictLeafCheck`, and in fields that start with an underscore. A subclass that defines a member of one of these names breaks the model. JSONModel uses none of them. Its own private fields `bObserve` and `pSequentialImportCompleted` and its method `observeData()` do not exist here.
 - **The second constructor argument.** JSONModel takes anything truthy there for `bObserve`. SignalModel observes for `true` or `{ observe: true }` and reads any other object as its options. A model declared in the manifest with a `uri` and a `settings` object is created that way: with JSONModel it observes its data, here it does not unless the settings say so.
 
 ## A context path with an empty segment

@@ -66,6 +66,18 @@ export function listWaits(model: unknown): boolean {
 }
 
 /**
+ * Logs what a binding threw. A thrown value need not have a string form (an object without
+ * prototype), and an error out of the logging would end the round for all other bindings.
+ */
+function logError(message: string, e: unknown): void {
+  try {
+    Log.error(message, e as Error, "ui5.model.signal.FlushQueue");
+  } catch {
+    Log.error(message, "(what was thrown has no string form)", "ui5.model.signal.FlushQueue");
+  }
+}
+
+/**
  * Enqueue a binding for batched update in the next microtask.
  *
  * @param binding - The binding to schedule for update.
@@ -222,11 +234,7 @@ function tell(batch: typeof pendingUpdates, model?: unknown): void {
       value = s.get();
     } catch (e) {
       readFailed = true;
-      Log.error(
-        "SignalModel: signal read failed during flush",
-        e as Error,
-        "ui5.model.signal.FlushQueue",
-      );
+      logError("SignalModel: signal read failed during flush", e);
     }
     // Always re-arm watcher before checkUpdate (and even if s.get() threw)
     // so the binding can recover on subsequent dependency changes.
@@ -239,11 +247,7 @@ function tell(batch: typeof pendingUpdates, model?: unknown): void {
         b.checkUpdate();
       }
     } catch (e) {
-      Log.error(
-        "SignalModel: checkUpdate failed for binding",
-        e as Error,
-        "ui5.model.signal.FlushQueue",
-      );
+      logError("SignalModel: checkUpdate failed for binding", e);
     }
   }
 }

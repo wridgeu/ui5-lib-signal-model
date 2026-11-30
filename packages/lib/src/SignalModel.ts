@@ -395,7 +395,9 @@ export default class SignalModel<T extends object = Record<string, unknown>> ext
     // The model is destroyed, also by a requestSent handler: no request, and the promise
     // stays pending, as JSONModel's
     if (asInternal(this).bDestroyed) {
-      return isAsync ? new Promise<void>(() => {}) : undefined;
+      if (!isAsync) return undefined;
+      // dataLoaded() stays pending with it
+      return (this._importChain = new Promise<void>(() => {}));
     }
 
     // The same error object as JSONModel, which takes the message from jQuery.ajax
@@ -490,10 +492,11 @@ export default class SignalModel<T extends object = Record<string, unknown>> ext
           request.setRequestHeader(name, value);
         }
         request.send(body);
-      } catch {
-        // No response: a blocking request throws instead of firing an error event. After
-        // the response it is an error of a handler, which jQuery.ajax drops as well.
-        if (!loaded) fail(noResponse("error"));
+      } catch (error) {
+        // No response: a blocking request throws instead of firing an error event, and
+        // jQuery.ajax reports what it threw. After the response it is an error of a handler,
+        // which jQuery.ajax drops as well.
+        if (!loaded) fail({ ...noResponse("error"), statusText: String(error) });
       }
       return undefined;
     }

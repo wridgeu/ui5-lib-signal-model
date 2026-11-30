@@ -1917,5 +1917,39 @@ QUnit.module(
         model.destroy();
       },
     );
+
+    QUnit.test(
+      "a handler that throws something without a string form does not stop the others",
+      async (assert) => {
+        const model = new SignalModel<Record<string, unknown>>({ a: 1, b: 1 });
+        const told: unknown[] = [];
+        const first = model.bindProperty("/a");
+        first.initialize();
+        first.attachChange(() => {
+          throw Object.create(null);
+        });
+        const second = model.bindProperty("/b");
+        second.attachChange(() => told.push(second.getValue()));
+        second.initialize();
+        model.setProperty("/a", 2);
+        model.setProperty("/b", 2);
+        await Promise.resolve();
+        assert.deepEqual(told, [1, 2], "the binding after it is told");
+        model.destroy();
+      },
+    );
+
+    QUnit.test(
+      "dataLoaded() of a destroyed model stays pending after a loadData",
+      async (assert) => {
+        const model = new SignalModel<Record<string, unknown>>({});
+        model.destroy();
+        void model.loadData("data:application/json,{}");
+        let settled = false;
+        void model.dataLoaded().then(() => (settled = true));
+        await new Promise((resolve) => setTimeout(resolve, 20));
+        assert.notOk(settled, "as JSONModel's");
+      },
+    );
   },
 );
