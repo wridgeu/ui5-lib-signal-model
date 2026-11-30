@@ -654,16 +654,40 @@ export default class SignalModel<T extends object = Record<string, unknown>> ext
       } finally {
         this._writeDepth--;
       }
-      // Data that cannot be written to, like a frozen object: rebuild all data, as a merge
-      // with setData does, and put a merged copy at the path. A copy, since the rebuild
-      // keeps a class instance above the path as it is, with what is frozen inside.
+      // Data that cannot be written to, like a frozen object: replace just the path when its
+      // parent is writable; rebuild all data only when the parent itself refuses the write.
       if (frozen) {
+        const lastSlash = resolvedPath.lastIndexOf("/");
+        const parentPath = resolvedPath.substring(0, lastSlash || 1);
+        const prop = resolvedPath.substring(lastSlash + 1);
+        const merged = deepExtend(
+          Array.isArray(existing) ? [] : {},
+          existing as object,
+          value as object,
+        );
+        let parentWritable = false;
+        try {
+          (this._getObject(parentPath) as Record<string, unknown>)[prop] = merged;
+          parentWritable = true;
+        } catch (error) {
+          if (!(error instanceof TypeError)) throw error;
+        }
+        if (parentWritable) {
+          if (this._registry.size > 0) {
+            this._registry.set(resolvedPath, merged);
+            this._registry.invalidateChildren(resolvedPath, this._readPath);
+            for (const binding of this._listBindings) binding._onMerge(resolvedPath);
+            this._invalidateParentSignals(resolvedPath);
+          }
+          this._observeData(merged);
+          this._told();
+          return true;
+        }
         this.oData = deepExtend(Array.isArray(this.oData) ? [] : {}, this.oData) as T;
         this._mayHoldUndefined = false;
-        const lastSlash = resolvedPath.lastIndexOf("/");
-        const parent = this._getObject(resolvedPath.substring(0, lastSlash || 1));
+        const parent = this._getObject(parentPath);
         try {
-          (parent as Record<string, unknown>)[resolvedPath.substring(lastSlash + 1)] = deepExtend(
+          (parent as Record<string, unknown>)[prop] = deepExtend(
             Array.isArray(existing) ? [] : {},
             this._getObject(resolvedPath) as object,
             value as object,

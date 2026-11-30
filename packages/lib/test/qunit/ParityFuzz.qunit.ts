@@ -902,7 +902,16 @@ async function runSeed(seed: number, steps: number, mode: Mode): Promise<string>
     }
     // A parent that was just created has no properties yet
     if (strictLeafCheck && (created || isNewLeaf(signal, path))) return "rejected";
-    return attempt(write);
+    const result = attempt(write);
+    if (created) {
+      // Also check after the write: the write itself may have put a BigInt into /list
+      try {
+        JSON.stringify(json.getProperty("/list"));
+      } catch {
+        keysThrow = true;
+      }
+    }
+    return result;
   };
 
   let failure = "";
@@ -946,6 +955,11 @@ async function runSeed(seed: number, steps: number, mode: Mode): Promise<string>
       const jsonBinding = jsonBindings[WRITE_PATHS.indexOf(path)];
       if (!deepEqual(jsonBinding.getValue(), value())) {
         jsonWrite(path, () => {
+          // If autoCreatePaths just turned a null parent into {}, jsonBinding.oValue became
+          // undefined and setValue(undefined) would skip the write that SignalModel makes.
+          if (value() === undefined && jsonBinding.getValue() === undefined) {
+            return json.setProperty(path, undefined, undefined, true);
+          }
           jsonBinding.setValue(value());
           return true;
         });
