@@ -48,17 +48,32 @@ function asInternal(self: SignalListBinding): ListBindingInternal {
   return self as unknown as ListBindingInternal;
 }
 
-/** Whether two lists with equal content hold the same row objects. */
-function sameRows(
+/** The model's row that a row of a list is a copy of (see holdOwnRows) */
+const copyOf = new WeakMap<object, object>();
+
+/**
+ * For a list whose rows are equal to the model's but other objects: the rows it holds may
+ * live on elsewhere in the data (rows that changed places) and change there. Each such row
+ * is replaced by a copy of the model's row, as JSONModel's list holds a row that is not the
+ * model's: it notices the next change in that row, and in no other.
+ */
+function holdOwnRows(
   held: unknown[] | Record<string, unknown>,
   rows: unknown[] | Record<string, unknown>,
-): boolean {
-  const a = held as Record<string, unknown>;
-  const b = rows as Record<string, unknown>;
-  for (const key in b) {
-    if (a[key] !== b[key] && typeof b[key] === "object") return false;
+): void {
+  const mine = held as Record<string, unknown>;
+  const theirs = rows as Record<string, unknown>;
+  for (const key in theirs) {
+    const row = theirs[key];
+    const old = mine[key];
+    if (old === row || typeof row !== "object" || row === null) continue;
+    if (typeof old === "object" && old !== null && copyOf.get(old) === row) continue;
+    const copy = deepExtend(Array.isArray(row) ? [] : {}, row) as object;
+    // Not a row the copy does not render (a key that holds undefined, a class instance)
+    if (!deepEqual(copy, row)) continue;
+    copyOf.set(copy, row);
+    mine[key] = copy;
   }
-  return true;
 }
 
 /**
@@ -293,9 +308,7 @@ export default class SignalListBinding extends ClientListBinding {
         }
         internal._fireChange({ reason: ChangeReason.Change });
       } else {
-        // Equal rows that are other objects: the ones the list holds may live on elsewhere
-        // in the data and change there. Its own copy stays what the list shows.
-        if (!this._ownRows && !sameRows(internal.oList, list)) this._copyRows();
+        if (!this._ownRows) holdOwnRows(internal.oList, list);
         if (owed) internal._fireChange({ reason: ChangeReason.Change });
       }
       return;
