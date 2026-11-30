@@ -1,5 +1,5 @@
 import { Signal } from "signal-polyfill";
-import { scheduleFlush, type FlushableBinding } from "./FlushQueue";
+import { scheduleDeferredFlush, scheduleFlush, type FlushableBinding } from "./FlushQueue";
 
 type ValueResolver = (path: string) => unknown;
 
@@ -97,6 +97,30 @@ export default class SignalRegistry {
   /** Single shared watcher for all bound computeds on this model (0 watchers per binding). */
   private computedWatcher: Signal.subtle.Watcher | null = null;
   private computedSubscribers = new Map<Signal.Computed<unknown>, Subscriber | Set<Subscriber>>();
+  /** When true (during bAsyncUpdate writes), signal notifications schedule macrotask delivery. */
+  private deferring = false;
+
+  /** Run `fn` while routing all signal & computed notifications to the deferred macrotask queue. */
+  withDeferred(fn: () => void): void {
+    const prev = this.deferring;
+    this.deferring = true;
+    try {
+      fn();
+    } finally {
+      this.deferring = prev;
+    }
+  }
+
+  private schedule(
+    binding: FlushableBinding,
+    signal: Signal.State<unknown> | Signal.Computed<unknown>,
+  ): void {
+    if (this.deferring) {
+      scheduleDeferredFlush(binding, signal);
+    } else {
+      scheduleFlush(binding, signal);
+    }
+  }
 
   watchComputed(computed: Signal.Computed<unknown>, binding: Subscriber): void {
     const current = this.computedSubscribers.get(computed);
@@ -109,9 +133,9 @@ export default class SignalRegistry {
             const subs = this.computedSubscribers.get(signal as Signal.Computed<unknown>);
             if (!subs) continue;
             if (subs instanceof Set) {
-              for (const sub of subs) scheduleFlush(sub, signal);
+              for (const sub of subs) this.schedule(sub, signal);
             } else {
-              scheduleFlush(subs, signal);
+              this.schedule(subs, signal);
             }
           }
           // Re-arm immediately so subsequent writes to other computeds still notify
@@ -236,11 +260,11 @@ export default class SignalRegistry {
     if (current instanceof Set) {
       for (const binding of current) {
         if (below) binding._sameAgain = true;
-        if (!(force && binding._showsAlready?.(value))) scheduleFlush(binding, signal);
+        if (!(force && binding._showsAlready?.(value))) this.schedule(binding, signal);
       }
     } else {
       if (below) current._sameAgain = true;
-      if (!(force && current._showsAlready?.(value))) scheduleFlush(current, signal);
+      if (!(force && current._showsAlready?.(value))) this.schedule(current, signal);
     }
   }
 

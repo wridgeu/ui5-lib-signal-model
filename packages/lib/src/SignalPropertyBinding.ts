@@ -4,7 +4,7 @@ import type Context from "sap/ui/model/Context";
 import deepEqual from "sap/base/util/deepEqual";
 import { Signal } from "signal-polyfill";
 import type SignalModel from "./SignalModel";
-import { cancelFlush, deliverOne, isQueued } from "./FlushQueue";
+import { cancelFlush, deliverOne, flushNow, isFlushing, isQueued } from "./FlushQueue";
 
 // Runtime properties/methods not exposed by @openui5/types.
 // setValue and initialize are @ui5-protected on PropertyBinding and don't need casting.
@@ -217,11 +217,14 @@ export default class SignalPropertyBinding extends ClientPropertyBinding {
     if (cancelFlush(this)) deliverOne(() => this._hear());
 
     if (!this._same(self, value)) {
+      // Deliver any other bindings' pending synchronous writes before this async write
+      // updates the shared signal, so sibling bindings see the prior sync write first
+      if (!isFlushing()) flushNow(this.oModel);
       if (this.oModel.setProperty(self.sPath, value, self.oContext, true)) {
         this._keep(self, value);
         // An update queued by a change handler of the check above is of a write that this
-        // one replaces
-        cancelFlush(this);
+        // one replaces (including the deferred update from setProperty(..., true) above)
+        cancelFlush(this, true);
         this._sameAgain = false;
         // The model tells of this write later: no event for the binding that made it
         this._shown = value;
@@ -311,7 +314,7 @@ export default class SignalPropertyBinding extends ClientPropertyBinding {
     }
     this._isDirectSignal = false;
     this._shown = undefined;
-    cancelFlush(this);
+    cancelFlush(this, true);
     this._sameAgain = false;
   }
 

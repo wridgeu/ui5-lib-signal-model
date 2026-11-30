@@ -461,7 +461,7 @@ export default class SignalListBinding extends ClientListBinding {
       this._watchedComputed = null;
     }
     this.oModel._listBindings.delete(this);
-    cancelFlush(this);
+    cancelFlush(this, true);
   }
 
   /**

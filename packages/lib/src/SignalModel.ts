@@ -4,7 +4,15 @@ import deepExtend from "sap/base/util/deepExtend";
 import type Binding from "sap/ui/model/Binding";
 import type Context from "sap/ui/model/Context";
 import SignalRegistry, { type Subscriber } from "./SignalRegistry";
-import { cancelFlush, flushNow, listWaits, isFlushing, type FlushableBinding } from "./FlushQueue";
+import {
+  cancelFlush,
+  clearDeferred,
+  flushNow,
+  listWaits,
+  isFlushing,
+  promoteDeferred,
+  type FlushableBinding,
+} from "./FlushQueue";
 import {
   attachHeldBinding,
   detachHeldBinding,
@@ -28,7 +36,7 @@ import SignalListBinding from "./SignalListBinding";
 import SignalTreeBinding from "./SignalTreeBinding";
 import DataLoader from "./DataLoader";
 import type { SignalModelOptions, ModelPath, PathValue } from "./types";
-import { Signal } from "signal-polyfill";
+import type { Signal } from "signal-polyfill";
 
 // Runtime properties/methods on ClientModel not exposed by @openui5/types stubs.
 type ClientModelInternal = ClientModel & {
@@ -325,7 +333,7 @@ export default class SignalModel<T extends object = Record<string, unknown>> ext
     this._writes++;
     // Before the asynchronous writes so far are told, which JSONModel does after the merge
     if (merge) this._startMerge();
-    this._syncPending();
+    promoteDeferred(this);
     if (merge) {
       this._merges++;
       // Nothing to merge in, but JSONModel still rebuilds its data: see _dropUndefined().
@@ -481,7 +489,7 @@ export default class SignalModel<T extends object = Record<string, unknown>> ext
     const during = asyncUpdate && isFlushing();
     if (during) asyncUpdate = false;
     // Only a write that takes place tells the asynchronous writes so far
-    if (!asyncUpdate) this._syncPending();
+    if (!asyncUpdate) promoteDeferred(this);
     const had = Object.hasOwn(parent, propertyName);
     const before = had ? parent[propertyName] : undefined;
     // Also to a truthy primitive, as in JSONModel: the assignment throws a TypeError
@@ -500,18 +508,7 @@ export default class SignalModel<T extends object = Record<string, unknown>> ext
     }
 
     if (this.registry.size > 0) {
-      if (asyncUpdate) {
-        // Deferred mode: record dirty path and schedule a single batched sync.
-        // Avoids synchronous watcher notifications during a batch of writes,
-        // and syncs only the dirty paths instead of scanning the entire registry.
-        this._pendingAsyncPaths.add(resolvedPath);
-        if (Array.isArray(parent)) {
-          this._pendingAsyncPaths.add(
-            propertyName === "length" ? objectPath : lengthPath(objectPath),
-          );
-        }
-        this._scheduleBulkSync();
-      } else {
+      const notify = (): void => {
         // What the data holds now: a setter or a typed array can store another value
         const stored = parent[propertyName];
         this.registry.set(resolvedPath, stored);
@@ -537,6 +534,11 @@ export default class SignalModel<T extends object = Record<string, unknown>> ext
             this.registry.set(lengthPath(objectPath), parent.length);
           }
         }
+      };
+      if (asyncUpdate) {
+        this.registry.withDeferred(notify);
+      } else {
+        notify();
       }
     }
 
@@ -552,8 +554,6 @@ export default class SignalModel<T extends object = Record<string, unknown>> ext
     if (this.syncUpdates || listWaits(this)) flushNow(this);
   }
 
-  private _bulkSyncTimer: ReturnType<typeof setTimeout> | null = null;
-  private _pendingAsyncPaths = new Set<string>();
   /** For a signal: a computed above its path that fails leaves it nothing to hold. */
   private readonly _readPath = (path: string): unknown => {
     try {
@@ -565,78 +565,6 @@ export default class SignalModel<T extends object = Record<string, unknown>> ext
   };
   /** For a computed: the error of a computed it reads is its own. */
   private readonly _readDependency = (path: string): unknown => baseGetObject.call(this, path);
-
-  /**
-   * Schedule a single deferred sync of all dirty paths from `bAsyncUpdate=true` writes.
-   *
-   * Instead of scanning the entire registry (`invalidateAll`), only the paths written
-   * during the batch, the signals below them and their ancestor state signals
-   * (deduplicated) are synced.
-   */
-  private _scheduleBulkSync(): void {
-    if (this._bulkSyncTimer === null) {
-      this._bulkSyncTimer = setTimeout(() => {
-        this._bulkSyncTimer = null;
-        if (asInternal(this).bDestroyed) {
-          this._pendingAsyncPaths.clear();
-          return;
-        }
-        this._syncPending();
-        this._told();
-      }, 0);
-    }
-  }
-
-  /**
-   * Brings the signals in line with the asynchronous writes so far. Also before a
-   * synchronous write: it compares with the signals, and a signal that lags behind would
-   * hide a write back to the value from before the asynchronous one.
-   */
-  private _syncForRead(): void {
-    // A computed reads signals: an asynchronous write so far has to be in them. Not while
-    // a computed runs: a signal set then, which it has read already, would not make it run
-    // again. The timer of the write does that.
-    if (this._pendingAsyncPaths.size > 0 && !Signal.subtle.currentComputed()) this._syncPending();
-  }
-
-  private _syncPending(): void {
-    if (this._pendingAsyncPaths.size === 0) return;
-    // Told now: a binding that is not held at this moment has to catch up on it
-    this._writes++;
-    const dirty = this._pendingAsyncPaths;
-    this._pendingAsyncPaths = new Set();
-    // Called by a synchronous write: the timer has nothing left to do
-    if (this._bulkSyncTimer !== null) {
-      clearTimeout(this._bulkSyncTimer);
-      this._bulkSyncTimer = null;
-    }
-    const invalidatedParents = new Set<string>();
-
-    for (const path of dirty) {
-      // Forced: a binding that wrote the path itself (setValue) shows that value, while the
-      // signal may already hold the one written since
-      this.registry.refresh(path, this._readPath, true);
-      this.registry.invalidateChildren(path, this._readPath);
-      if (this.registry.minDepth >= depthOf(path)) {
-        continue; // no signal above this path
-      }
-      // Deduplicated ancestor invalidation
-      let idx = path.lastIndexOf("/");
-      while (idx > 0) {
-        const parentPath = path.substring(0, idx);
-        if (invalidatedParents.has(parentPath)) {
-          break;
-        }
-        invalidatedParents.add(parentPath);
-        this.registry.refresh(parentPath, this._readPath);
-        idx = path.lastIndexOf("/", idx - 1);
-      }
-      if (!invalidatedParents.has("/")) {
-        invalidatedParents.add("/");
-        this.registry.refresh("/", this._readPath);
-      }
-    }
-  }
 
   /** @since 0.1.0 */
   mergeProperty<P extends string & ModelPath<T>>(path: P, value: Partial<PathValue<T, P>>): boolean;
@@ -684,7 +612,7 @@ export default class SignalModel<T extends object = Record<string, unknown>> ext
     }
 
     this._startMerge();
-    this._syncPending();
+    promoteDeferred(this);
     const existing = this._getObject(resolvedPath);
     // Like a merge with setData: only two arrays or two plain objects are merged
     if (
@@ -867,13 +795,7 @@ export default class SignalModel<T extends object = Record<string, unknown>> ext
       registry: this.registry,
       getBindings: () => asInternal(this).getBindings(),
       readPath: this._readPath,
-      clearPendingAsync: () => {
-        this._pendingAsyncPaths.clear();
-        if (this._bulkSyncTimer !== null) {
-          clearTimeout(this._bulkSyncTimer);
-          this._bulkSyncTimer = null;
-        }
-      },
+      clearPendingAsync: () => clearDeferred(this),
       getSignal: (path) => this._getSignal(path),
       superCheckUpdate: (force, async) =>
         (ClientModel.prototype as unknown as ClientModelInternal).checkUpdate.call(
@@ -891,8 +813,6 @@ export default class SignalModel<T extends object = Record<string, unknown>> ext
   /** @since 0.1.0 */
   getSignal(path: string): Signal.State<unknown> | Signal.Computed<unknown>;
   getSignal(path: string): Signal.State<unknown> | Signal.Computed<unknown> {
-    // The caller reads it: an asynchronous write so far has to be in it
-    this._syncForRead();
     return this._getSignal(path, true);
   }
 
@@ -972,8 +892,6 @@ export default class SignalModel<T extends object = Record<string, unknown>> ext
     }
     // A copy: the caller's array may change, the dependencies of the computed do not
     deps = [...deps];
-    // Its first run reads signals: the asynchronous writes so far have to be in them
-    this._syncPending();
     const nested = this._findComputedAncestor(path) !== null;
     const pinned = new Set(deps.filter((dep) => !this.registry.isComputed(dep)));
     for (const dep of pinned) this.registry.getOrCreate(dep, this._readPath(dep), true);
@@ -1040,9 +958,7 @@ export default class SignalModel<T extends object = Record<string, unknown>> ext
   _syncSignals(path: string): void {
     this._writes++;
     this._mayHoldUndefined = true;
-    // As a synchronous write: the asynchronous ones so far are told now. Told again by
-    // their timer, a binding on an object would fire twice.
-    this._syncPending();
+    promoteDeferred(this);
     this.registry.sync(path, this._readPath);
     // A list below whose array got a row is the same array: it checks itself
     this.registry.tellBelow(path);
@@ -1119,7 +1035,6 @@ export default class SignalModel<T extends object = Record<string, unknown>> ext
     // Return the computed value so list/tree bindings can see it.
     const computed = this.registry.hasComputeds && this.registry.getComputed(resolvedPath);
     if (computed) {
-      this._syncForRead();
       return computed.get();
     }
 
@@ -1138,7 +1053,6 @@ export default class SignalModel<T extends object = Record<string, unknown>> ext
       ) {
         const above = this.registry.computedAt(resolvedPath, idx);
         if (above) {
-          this._syncForRead();
           node = above.get();
           start = idx + 1;
           break;
@@ -1277,16 +1191,11 @@ export default class SignalModel<T extends object = Record<string, unknown>> ext
 
   /** @since 0.1.0 */
   override destroy(): void {
-    // Cancel any pending async bulk sync timer
-    if (this._bulkSyncTimer !== null) {
-      clearTimeout(this._bulkSyncTimer);
-      this._bulkSyncTimer = null;
-    }
-    this._pendingAsyncPaths.clear();
+    clearDeferred(this);
     // Abort all in-flight loadData requests (matching JSONModel's XHR abort behavior)
     this._loader.destroy();
     // No change event after destroy()
-    for (const binding of asInternal(this).getBindings()) cancelFlush(binding);
+    for (const binding of asInternal(this).getBindings()) cancelFlush(binding, true);
     this._listBindings.clear();
     this._deps.clear();
     this._readAt.clear();

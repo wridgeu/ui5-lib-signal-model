@@ -120,7 +120,7 @@ export default class SignalTreeBinding extends ClientTreeBinding {
       this.oModel._unwatchComputed(this._watchedComputed, this);
       this._watchedComputed = null;
     }
-    cancelFlush(this);
+    cancelFlush(this, true);
   }
 
   /**

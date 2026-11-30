@@ -48,7 +48,9 @@ function logError(message: string, e: unknown): void {
  */
 class FlushCoordinator {
   private pending = new Map<FlushableBinding, SignalRef>();
+  private deferred = new Map<FlushableBinding, SignalRef>();
   private flushScheduled = false;
+  private deferredTimer: ReturnType<typeof setTimeout> | null = null;
   /** Active batch being delivered so cancelFlush() also reaches bindings mid-flush. */
   private running: Map<FlushableBinding, SignalRef> | undefined;
   /** Per-model queues of bindings waiting in the active batch (next binding at the end). */
@@ -75,9 +77,69 @@ class FlushCoordinator {
   }
 
   scheduleFlush(binding: FlushableBinding, signal: SignalRef): void {
+    this.deferred.delete(binding);
     if (binding._ofRows) this.waitingRows.add(binding.getModel?.());
     this.pending.set(binding, signal);
     this.ensureMicrotask();
+  }
+
+  scheduleDeferredFlush(binding: FlushableBinding, signal: SignalRef): void {
+    // Keep already-pending synchronous updates in the microtask queue
+    if (this.pending.has(binding)) {
+      this.pending.set(binding, signal);
+      return;
+    }
+    this.deferred.set(binding, signal);
+    if (this.deferredTimer === null) {
+      this.deferredTimer = setTimeout(() => {
+        this.deferredTimer = null;
+        this.flushDeferred();
+      }, 0);
+    }
+  }
+
+  /** Promote a model's deferred (bAsyncUpdate) bindings into the microtask queue. */
+  promoteDeferred(model: unknown): boolean {
+    if (this.deferred.size === 0) return false;
+    let promoted = false;
+    for (const [b, s] of this.deferred) {
+      if (b.getModel?.() !== model) continue;
+      this.deferred.delete(b);
+      if (b._ofRows) this.waitingRows.add(model);
+      this.pending.set(b, s);
+      promoted = true;
+    }
+    if (promoted) this.ensureMicrotask();
+    if (this.deferred.size === 0 && this.deferredTimer !== null) {
+      clearTimeout(this.deferredTimer);
+      this.deferredTimer = null;
+    }
+    return promoted;
+  }
+
+  /** Drop a model's deferred (bAsyncUpdate) bindings (used by destroy() and checkUpdate()). */
+  clearDeferred(model: unknown): void {
+    if (this.deferred.size === 0) return;
+    for (const b of this.deferred.keys()) {
+      if (b.getModel?.() === model) this.deferred.delete(b);
+    }
+    if (this.deferred.size === 0 && this.deferredTimer !== null) {
+      clearTimeout(this.deferredTimer);
+      this.deferredTimer = null;
+    }
+  }
+
+  private flushDeferred(): void {
+    if (this.deferred.size === 0) return;
+    for (const [b, s] of this.deferred) {
+      this.pending.set(b, s);
+    }
+    this.deferred.clear();
+    if (!this.running) {
+      this.flush();
+    } else {
+      this.ensureMicrotask();
+    }
   }
 
   private ensureMicrotask(): void {
@@ -254,9 +316,16 @@ class FlushCoordinator {
     return this.pending.has(binding) || !!this.running?.has(binding);
   }
 
-  cancelFlush(binding: FlushableBinding): boolean {
+  cancelFlush(binding: FlushableBinding, includeDeferred = false): boolean {
     let queued = this.pending.delete(binding);
     if (this.running?.delete(binding)) queued = true;
+    if (includeDeferred && this.deferred.delete(binding)) {
+      queued = true;
+      if (this.deferred.size === 0 && this.deferredTimer !== null) {
+        clearTimeout(this.deferredTimer);
+        this.deferredTimer = null;
+      }
+    }
     return queued;
   }
 }
@@ -295,6 +364,23 @@ export function scheduleFlush(binding: FlushableBinding, signal: SignalRef): voi
 }
 
 /**
+ * Enqueue a binding for deferred macrotask (`setTimeout(0)`) delivery, used for `bAsyncUpdate`.
+ */
+export function scheduleDeferredFlush(binding: FlushableBinding, signal: SignalRef): void {
+  coordinator.scheduleDeferredFlush(binding, signal);
+}
+
+/** Promote all deferred (`bAsyncUpdate`) updates for `model` into the microtask queue. */
+export function promoteDeferred(model: unknown): boolean {
+  return coordinator.promoteDeferred(model);
+}
+
+/** Drop all deferred (`bAsyncUpdate`) updates for `model` (on `destroy()` or `checkUpdate()`). */
+export function clearDeferred(model: unknown): void {
+  coordinator.clearDeferred(model);
+}
+
+/**
  * The place of a binding among all bindings, taken when it gets its first change handler:
  * the order in which JSONModel checks them.
  */
@@ -330,6 +416,6 @@ export function isQueued(binding: FlushableBinding): boolean {
  * @returns Whether an update was queued for it.
  * @since 0.1.0
  */
-export function cancelFlush(binding: FlushableBinding): boolean {
-  return coordinator.cancelFlush(binding);
+export function cancelFlush(binding: FlushableBinding, includeDeferred = false): boolean {
+  return coordinator.cancelFlush(binding, includeDeferred);
 }
