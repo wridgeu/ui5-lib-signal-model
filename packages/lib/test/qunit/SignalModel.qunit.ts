@@ -1914,6 +1914,11 @@ QUnit.module(
           }
         ).extend("test.SubTree", { expand: () => "own" });
         assert.strictEqual(new Sub(model, "/tree").expand(), "own");
+        // What a tree control does to one binding leaves the others of the class alone
+        const adapted = new Sub(model, "/tree") as unknown as Record<string, unknown>;
+        adapted.expand = () => "adapter";
+        assert.strictEqual((adapted.expand as () => string)(), "adapter");
+        assert.strictEqual(new Sub(model, "/tree").expand(), "own", "after another was adapted");
         model.destroy();
       },
     );

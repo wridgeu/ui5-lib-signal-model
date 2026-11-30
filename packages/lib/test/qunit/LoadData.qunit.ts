@@ -1263,4 +1263,20 @@ QUnit.module("loadData", () => {
     assert.deepEqual(sent, ["/h.json?a%5B%5D=1&a%5B%5D=2", "/e.json", "/d.json?&_=6&_=TS"]);
     model.destroy();
   });
+
+  QUnit.test("a request that cannot be built rejects, it does not throw", async (assert) => {
+    const model = new SignalModel<Record<string, unknown>>();
+    let failed = 0;
+    model.attachRequestFailed(() => failed++);
+    let error: { message?: string; statusCode?: number } = {};
+    try {
+      await model.loadData("http://[bad/x.json");
+    } catch (e) {
+      error = e as typeof error;
+    }
+    assert.strictEqual(error.message, "error");
+    assert.strictEqual(error.statusCode, 0);
+    assert.strictEqual(failed, 1, "requestFailed");
+    model.destroy();
+  });
 });

@@ -191,7 +191,9 @@ for (const name of ["expand", "collapse", "expandToLevel", "collapseToLevel"]) {
       return this._adapted?.[name];
     },
     set(this: SignalTreeBinding, adapter: unknown) {
-      (this._adapted ??= {})[name] =
+      // An object of its own: extend() of a subclass sets its methods on the prototype
+      if (!Object.hasOwn(this, "_adapted")) this._adapted = { ...this._adapted };
+      (this._adapted as Record<string, unknown>)[name] =
         typeof adapter === "function"
           ? function (this: SignalTreeBinding, ...args: unknown[]) {
               flushNow(this.oModel);

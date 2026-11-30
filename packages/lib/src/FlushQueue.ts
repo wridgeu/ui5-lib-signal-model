@@ -70,11 +70,13 @@ export function listWaits(model: unknown): boolean {
  * prototype), and an error out of the logging would end the round for all other bindings.
  */
 function logError(message: string, e: unknown): void {
+  let details: unknown;
   try {
-    Log.error(message, e as Error, "ui5.model.signal.FlushQueue");
+    details = e instanceof Error ? e : String(e);
   } catch {
-    Log.error(message, "(what was thrown has no string form)", "ui5.model.signal.FlushQueue");
+    details = "(what was thrown has no string form)";
   }
+  Log.error(message, details as Error, "ui5.model.signal.FlushQueue");
 }
 
 /**

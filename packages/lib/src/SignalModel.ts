@@ -510,12 +510,15 @@ export default class SignalModel<T extends object = Record<string, unknown>> ext
     const combinedSignal =
       abortSignals.length === 1 ? abortSignals[0] : AbortSignal.any(abortSignals);
 
-    const importPromise = fetch(fullURL, {
-      method,
-      headers,
-      signal: combinedSignal,
-      body,
-    })
+    // A request that cannot be built (an invalid URL, header name or method) rejects with
+    // the native fetch and throws with the one UI5 wraps around it from 1.152 on
+    let response: Promise<Response>;
+    try {
+      response = fetch(fullURL, { method, headers, signal: combinedSignal, body });
+    } catch (error) {
+      response = Promise.reject(error);
+    }
+    const importPromise = response
       .then(async (res) => parse(res.status, res.statusText, await res.text()))
       .catch((error: unknown) => {
         if (typeof error === "object" && error !== null && "statusCode" in error) throw error;
