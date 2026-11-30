@@ -151,6 +151,7 @@ export default class SignalRegistry {
     value: unknown,
     notify = true,
     force = false,
+    above = false,
   ): void {
     const old = signal.get();
     const changed = notify && (force || !signalEquals(old, value));
@@ -158,8 +159,16 @@ export default class SignalRegistry {
     if (!changed) return;
     const current = this.subscribers.get(path);
     if (!current) return;
-    // The same object again: something below it was written
-    const below = old === value && typeof value === "object" && value !== null;
+    // The same object again: something below it was written, or it was changed and set
+    // again. Not when a write above it has only brought it along, and not a Date, which
+    // has nothing below it: JSONModel sees no change in those, and a change would take
+    // away what a user is typing into a field on it.
+    const below =
+      !above &&
+      old === value &&
+      typeof value === "object" &&
+      value !== null &&
+      !(value instanceof Date);
     // Forced is the asynchronous write: not told to a binding that shows its value already
     if (current instanceof Set) {
       for (const binding of current) {
@@ -344,7 +353,8 @@ export default class SignalRegistry {
     const below = this.descendants.get(parentPath);
     if (below) {
       for (const path of below) {
-        this.refresh(path, resolver);
+        const signal = this.signals.get(path);
+        if (signal) this.write(path, signal, resolver(path), true, false, true);
       }
     }
   }
@@ -356,7 +366,7 @@ export default class SignalRegistry {
    */
   invalidateAll(resolver: ValueResolver, notify = true): void {
     for (const [path, signal] of this.signals) {
-      this.write(path, signal, resolver(path), notify);
+      this.write(path, signal, resolver(path), notify, false, true);
     }
   }
 

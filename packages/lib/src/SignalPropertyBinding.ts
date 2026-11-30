@@ -48,8 +48,8 @@ export default class SignalPropertyBinding extends ClientPropertyBinding {
    */
   _owed = false;
   /**
-   * Set by the registry: the object the binding is on was set again as the same object,
-   * which is what a write below it does. No comparison can see that.
+   * Set by the registry: something below the object the binding is on was written, or the
+   * same object was set again at its path. No comparison can see that.
    *
    * @internal
    */
@@ -74,7 +74,7 @@ export default class SignalPropertyBinding extends ClientPropertyBinding {
     this._owed = false;
     const value = self._getValue();
     // Without a write that a signal has reported, the values are compared as in JSONModel
-    const written = this._writtenBelow(self, value) && queued;
+    const written = this._writtenBelow(value) && queued;
     this._applyUpdate(self, value, forceUpdate || written || !deepEqual(value, self.oValue));
   }
 
@@ -94,7 +94,7 @@ export default class SignalPropertyBinding extends ClientPropertyBinding {
     this._shown = undefined;
     const value = this._isDirectSignal ? signalValue : self._getValue();
     const changed =
-      this._writtenBelow(self, value) ||
+      this._writtenBelow(value) ||
       (typeof value === "object" && value !== null
         ? !deepEqual(self.oValue, value)
         : !Object.is(self.oValue, value));
@@ -115,14 +115,15 @@ export default class SignalPropertyBinding extends ClientPropertyBinding {
   }
 
   /**
-   * An object stays the same object when something below it is written: told of a write,
-   * the binding has news then. Another object is compared, as in JSONModel: equal data
-   * that arrives again does not take away what a user is typing into a field on it.
+   * An object stays the same object when something below it is written: the registry
+   * says so, and the binding has news then. So has one on a computed, whose inputs have
+   * changed when it is told. Anything else is compared, as in JSONModel: equal data that
+   * arrives again does not take away what a user is typing into a field on it.
    */
-  private _writtenBelow(self: ClientPropertyBindingInternal, value: unknown): boolean {
+  private _writtenBelow(value: unknown): boolean {
     const below = this._sameAgain;
     this._sameAgain = false;
-    return typeof value === "object" && value !== null && (below || value === self.oValue);
+    return typeof value === "object" && value !== null && (below || this.watcher !== null);
   }
 
   private _applyUpdate(

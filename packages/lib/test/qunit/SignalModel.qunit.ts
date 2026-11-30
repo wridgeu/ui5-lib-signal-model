@@ -1984,6 +1984,12 @@ QUnit.module(
           model.setData(data());
           model.setData(data(), true);
           await Promise.resolve();
+          // The same objects, brought along by a write above them
+          const row = model.getProperty("/row") as Record<string, unknown>;
+          model.setProperty("/row", { ...row });
+          model.setData({ ...(model.getData() as object) });
+          model.setProperty("/row/due", model.getProperty("/row/due"));
+          await Promise.resolve();
           // Also for the check a refresh makes while the update is still queued
           model.setProperty("/row/keys", ["a"]);
           model.refresh();
@@ -2035,6 +2041,23 @@ QUnit.module(
         model.setProperty("/b", 2);
         await Promise.resolve();
         assert.deepEqual(told, [2], "the binding after it is told");
+        model.destroy();
+      },
+    );
+
+    QUnit.test(
+      "a binding on a computed hears of a write below and an equal object after it",
+      async (assert) => {
+        const model = new SignalModel<Record<string, unknown>>({ cfg: { unit: "kg" } });
+        model.createComputed("/config", ["/cfg"], (cfg) => cfg);
+        const seen: unknown[] = [];
+        const binding = model.bindProperty("/config");
+        binding.initialize();
+        binding.attachChange(() => seen.push((binding.getValue() as { unit: string }).unit));
+        model.mergeProperty("/cfg", { unit: "t" });
+        model.setProperty("/cfg", { unit: "t" });
+        await Promise.resolve();
+        assert.deepEqual(seen, ["t"]);
         model.destroy();
       },
     );
