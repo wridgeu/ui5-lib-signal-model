@@ -1,11 +1,10 @@
 import Log from "sap/base/Log";
-import { Signal } from "signal-polyfill";
+import type { Signal } from "signal-polyfill";
 
 /**
  * Interface for bindings that participate in microtask-batched flush.
  */
 export interface FlushableBinding {
-  watcher: Signal.subtle.Watcher | null;
   checkUpdate(forceUpdate?: boolean): void;
   getModel?(): unknown;
   /** See nextOrder() */
@@ -108,7 +107,6 @@ class FlushCoordinator {
           "ui5.model.signal.FlushQueue",
         );
       }
-      for (const b of this.pending.keys()) b.watcher?.watch();
       this.pending.clear();
       return;
     }
@@ -219,9 +217,6 @@ class FlushCoordinator {
         readFailed = true;
         logError("SignalModel: signal read failed during flush", e);
       }
-      // Always re-arm watcher before checkUpdate (and even if s.get() threw)
-      // so the binding can recover on subsequent dependency changes.
-      b.watcher?.watch();
       if (readFailed) continue;
       try {
         if (b._checkUpdateFromSignal) {
@@ -262,9 +257,6 @@ class FlushCoordinator {
   cancelFlush(binding: FlushableBinding): boolean {
     let queued = this.pending.delete(binding);
     if (this.running?.delete(binding)) queued = true;
-    // The watcher of a computed notifies once per watch(): without the delivery that would
-    // have armed it again, it would stay silent for good
-    if (queued) binding.watcher?.watch();
     return queued;
   }
 }
@@ -340,22 +332,4 @@ export function isQueued(binding: FlushableBinding): boolean {
  */
 export function cancelFlush(binding: FlushableBinding): boolean {
   return coordinator.cancelFlush(binding);
-}
-
-/**
- * Unwatch all sources on a watcher and return null for assignment.
- * Shared across all binding classes to avoid duplicating the teardown sequence.
- *
- * @param watcher - The watcher to tear down, or null.
- * @returns null for direct assignment to the watcher field.
- * @since 0.1.0
- */
-export function teardownWatcher(watcher: Signal.subtle.Watcher | null): null {
-  if (watcher) {
-    const sources = Signal.subtle.introspectSources(watcher);
-    if (sources.length) {
-      watcher.unwatch(...sources);
-    }
-  }
-  return null;
 }

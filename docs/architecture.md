@@ -7,7 +7,7 @@ Implementation-level details of SignalModel's reactive architecture. For usage d
 ```mermaid
 flowchart TD
   Views["XML View Bindings<br/>{/customer/name}, {/orders}, {path: '/tree'}"]
-  Bindings["SignalPropertyBinding / SignalListBinding / SignalTreeBinding<br/>Subscribed to their path; a Signal.subtle.Watcher only on computeds"]
+  Bindings["SignalPropertyBinding / SignalListBinding / SignalTreeBinding<br/>Subscribed to their path (0 watchers per binding)"]
   Queue["FlushQueue (shared)<br/>Deduplicates into Map and flushes once per microtask"]
   Registry["SignalRegistry<br/>Lazy State signals + Computed signals (signalEquals)<br/>Index: path -> signals below it<br/>Subscribers: path -> bindings"]
   Model["SignalModel (extends ClientModel)<br/>oData = plain JS object (source of truth)"]
@@ -21,7 +21,7 @@ flowchart TD
 
 ## Unified Microtask Flush Queue
 
-Each binding type (property, list, tree) subscribes to its path in the registry when it gets its first change handler, and leaves with its last one or with `destroy()`: the time JSONModel holds a binding. A binding without a handler costs nothing and can be dropped. The registry is the only writer of state signals, so when it sets one to a changed value it queues the bindings of that path itself. A binding on plain data therefore needs no `Signal.subtle.Watcher`; only a binding that resolves through a computed has one, because a computed changes through its dependencies.
+Each binding type (property, list, tree) subscribes to its path in the registry when it gets its first change handler, and leaves with its last one or with `destroy()`: the time JSONModel holds a binding. A binding without a handler costs nothing and can be dropped. The registry is the only writer of state signals, so when it sets one to a changed value it queues the bindings of that path itself. Bindings on computeds share a single lazy `Signal.subtle.Watcher` on the registry, so no binding ever allocates its own watcher.
 
 For the same reason `set()` on a state signal from `getSignal()` does not set the signal directly: it calls `setProperty` for the signal's path, so the data, the bindings and the computeds stay in line; `set()` returns nothing, so a write the model refuses is logged as a warning.
 

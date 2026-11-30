@@ -94,6 +94,69 @@ export default class SignalRegistry {
    */
   readonly subscribers = new Map<string, Subscriber | Set<Subscriber>>();
 
+  /** Single shared watcher for all bound computeds on this model (0 watchers per binding). */
+  private computedWatcher: Signal.subtle.Watcher | null = null;
+  private computedSubscribers = new Map<Signal.Computed<unknown>, Subscriber | Set<Subscriber>>();
+
+  watchComputed(computed: Signal.Computed<unknown>, binding: Subscriber): void {
+    const current = this.computedSubscribers.get(computed);
+    if (!current) {
+      this.computedSubscribers.set(computed, binding);
+      if (!this.computedWatcher) {
+        this.computedWatcher = new Signal.subtle.Watcher(() => {
+          const pending = this.computedWatcher?.getPending() ?? [];
+          for (const signal of pending) {
+            const subs = this.computedSubscribers.get(signal as Signal.Computed<unknown>);
+            if (!subs) continue;
+            if (subs instanceof Set) {
+              for (const sub of subs) scheduleFlush(sub, signal);
+            } else {
+              scheduleFlush(subs, signal);
+            }
+          }
+          // Re-arm immediately so subsequent writes to other computeds still notify
+          this.computedWatcher?.watch();
+        });
+      }
+      this.computedWatcher.watch(computed);
+    } else if (current instanceof Set) {
+      current.add(binding);
+    } else if (current !== binding) {
+      this.computedSubscribers.set(computed, new Set([current, binding]));
+    }
+  }
+
+  unwatchComputed(computed: Signal.Computed<unknown>, binding: Subscriber): void {
+    const current = this.computedSubscribers.get(computed);
+    if (current === binding) {
+      this.computedSubscribers.delete(computed);
+      this.computedWatcher?.unwatch(computed);
+    } else if (current instanceof Set) {
+      current.delete(binding);
+      if (current.size === 0) {
+        this.computedSubscribers.delete(computed);
+        this.computedWatcher?.unwatch(computed);
+      }
+    }
+  }
+
+  rearmComputedWatcher(): void {
+    this.computedWatcher?.watch();
+  }
+
+  /** Read any pending dirty computeds so the shared watcher can notify on future writes. */
+  drainPendingComputeds(): void {
+    if (!this.computedWatcher) return;
+    for (const pending of this.computedWatcher.getPending()) {
+      try {
+        pending.get();
+      } catch {
+        // a failing computed throws again at its next read
+      }
+    }
+    this.computedWatcher.watch();
+  }
+
   subscribe(path: string, binding: Subscriber): void {
     const current = this.subscribers.get(path);
     if (!current) {
@@ -523,6 +586,12 @@ export default class SignalRegistry {
 
   /** @since 0.1.0 */
   destroy(): void {
+    if (this.computedWatcher) {
+      const sources = Signal.subtle.introspectSources(this.computedWatcher);
+      if (sources.length > 0) this.computedWatcher.unwatch(...sources);
+      this.computedWatcher = null;
+    }
+    this.computedSubscribers.clear();
     this.signals.clear();
     this.computeds.clear();
     this.computedLengths.clear();

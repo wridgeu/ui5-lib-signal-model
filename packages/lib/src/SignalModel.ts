@@ -1257,6 +1257,16 @@ export default class SignalModel<T extends object = Record<string, unknown>> ext
     this.registry.unsubscribe(path, binding);
   }
 
+  /** Used by binding classes to share one computed Watcher per model. @internal */
+  _watchComputed(computed: Signal.Computed<unknown>, binding: Subscriber): void {
+    this.registry.watchComputed(computed, binding);
+  }
+
+  /** Used by binding classes to release a shared computed watch. @internal */
+  _unwatchComputed(computed: Signal.Computed<unknown>, binding: Subscriber): void {
+    this.registry.unwatchComputed(computed, binding);
+  }
+
   private _subscribedAt(path: string): string[] {
     return subscribedPathsAt(this.registry, path);
   }
