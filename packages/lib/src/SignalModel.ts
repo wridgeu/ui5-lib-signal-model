@@ -1,6 +1,5 @@
 import ClientModel from "sap/ui/model/ClientModel";
 import Log from "sap/base/Log";
-import deepEqual from "sap/base/util/deepEqual";
 import deepExtend from "sap/base/util/deepExtend";
 import type Binding from "sap/ui/model/Binding";
 import type Context from "sap/ui/model/Context";
@@ -17,7 +16,6 @@ import {
 } from "./FlushQueue";
 import {
   depthOf,
-  hasNamedKeys,
   isPlainObject,
   leadsIntoPrototype,
   lengthPath,
@@ -25,6 +23,7 @@ import {
   walkPath,
   withoutEmptySegment,
 } from "./pathUtils";
+import { dropUndefined, mergeInPlace, NotWritable, type MergeContext } from "./MergeEngine";
 import SignalPropertyBinding from "./SignalPropertyBinding";
 import SignalListBinding from "./SignalListBinding";
 import SignalTreeBinding from "./SignalTreeBinding";
@@ -42,13 +41,6 @@ type ClientModelInternal = ClientModel & {
   bDestroyed: boolean;
   bCache: boolean;
 };
-
-/** Thrown by a merge for data that refuses a write (frozen, for example): it then rebuilds the data. */
-class NotWritable extends Error {}
-
-/** A TypeError from a write to the data is that write refused; any other error stays what it is. */
-const refused = (error: unknown): unknown =>
-  error instanceof TypeError ? new NotWritable() : error;
 
 function asInternal(self: ClientModel): ClientModelInternal {
   return self as unknown as ClientModelInternal;
@@ -363,16 +355,18 @@ export default class SignalModel<T extends object = Record<string, unknown>> ext
         if (this.registry.size > 0) this.registry.invalidateAll(this._readPath);
       }
       // In-place merge: walk the payload and apply changes directly to this.oData
+      const mergeCtx = this._createMergeContext();
       this._writeDepth++;
       try {
         if (this._mayHoldUndefined) {
-          this._dropUndefined(this.oData, "/");
+          dropUndefined(this.oData, "/", mergeCtx);
           this._mayHoldUndefined = false;
         }
-        this._mergeInPlace(
+        mergeInPlace(
           this.oData as Record<string, unknown>,
           data as Record<string, unknown>,
           "",
+          mergeCtx,
         );
       } catch (error) {
         // Data that cannot be written to, like a frozen object. What was merged so far is
@@ -383,7 +377,6 @@ export default class SignalModel<T extends object = Record<string, unknown>> ext
         if (this.registry.size > 0) this.registry.invalidateAll(this._readPath);
       } finally {
         this._writeDepth--;
-        this._mergeLists = undefined;
         // Also after an error of the payload: the rows it changed until then are changed
         for (const binding of this._listBindings) binding._onMerge("/");
       }
@@ -712,17 +705,19 @@ export default class SignalModel<T extends object = Record<string, unknown>> ext
       (isPlainObject(existing) && isPlainObject(value))
     ) {
       // In-place merge: walk the payload, compare, overwrite, and fire signals in one pass.
+      const mergeCtx = this._createMergeContext();
       let changed = false;
       let frozen = false;
       this._writeDepth++;
       try {
         // Only this part of the data was looked at, so the flag stays
-        const dropped = this._mayHoldUndefined && this._dropUndefined(existing, resolvedPath);
+        const dropped = this._mayHoldUndefined && dropUndefined(existing, resolvedPath, mergeCtx);
         changed =
-          this._mergeInPlace(
+          mergeInPlace(
             existing as Record<string, unknown>,
             value as Record<string, unknown>,
             resolvedPath,
+            mergeCtx,
           ) || dropped;
       } catch (error) {
         if (!(error instanceof NotWritable)) {
@@ -733,7 +728,6 @@ export default class SignalModel<T extends object = Record<string, unknown>> ext
         frozen = true;
       } finally {
         this._writeDepth--;
-        this._mergeLists = undefined;
       }
       // Data that cannot be written to, like a frozen object: rebuild all data, as a merge
       // with setData does, and put a merged copy at the path. A copy, since the rebuild
@@ -1308,249 +1302,17 @@ export default class SignalModel<T extends object = Record<string, unknown>> ext
     this.registry.refresh("/", this._readPath, false, above);
   }
 
-  /**
-   * JSONModel's merge rebuilds the data and leaves out every key that holds undefined, and
-   * with them the trailing undefined entries of an array (other undefined entries become
-   * holes). Does the same in place at `path` and below.
-   *
-   * @returns Whether anything was dropped.
-   */
-  private _dropUndefined(root: object, path: string): boolean {
-    const keys: string[] = [];
-    let noticed = false;
-    let lists: Map<string, SignalListBinding[]> | undefined;
-    const changed = (node: object, shorter: boolean): void => {
-      noticed = true;
-      if (this.registry.size === 0) return;
-      const below = path === "/" ? "" : path;
-      const at = keys.length > 0 ? `${below}/${keys.join("/")}` : path;
-      // A list above has a changed row. A list on a shorter array itself as well: it must
-      // not take that array for its own. Other keys of an array are nothing a list compares.
-      // Not _onRowChange(): the rows have changed already, a copy would be of the new ones.
-      // The root is no row of any list.
-      if (shorter || (!Array.isArray(node) && at !== "/")) {
-        // By path, not every list of the model for each node
-        lists ??= this._listsByPath();
-        const full = shorter ? `${at}/` : at;
-        for (let slash = 0; slash !== -1; slash = full.indexOf("/", slash + 1)) {
-          for (const binding of lists.get(full.substring(0, slash + 1)) ?? []) {
-            binding._rowChanged = true;
-          }
-        }
-      }
-      this.registry.set(at, node);
-      if (Array.isArray(node)) this.registry.set(lengthPath(at), node.length);
-      this._invalidateParentSignals(at);
+  private _createMergeContext(): MergeContext {
+    return {
+      registry: this.registry,
+      listBindings: this._listBindings,
+      readPath: this._readPath,
+      invalidateParentSignals: (path, above) => this._invalidateParentSignals(path, above),
     };
-    const visit = (child: unknown, key: string): void => {
-      if (typeof child !== "object" || child === null) return;
-      keys.push(key);
-      walk(child);
-      keys.pop();
-    };
-    // Each object once: data may refer to itself
-    const seen = new WeakSet<object>();
-    const walk = (node: object): void => {
-      const list = Array.isArray(node);
-      if ((!list && !isPlainObject(node)) || seen.has(node)) return;
-      seen.add(node);
-      // JSONModel's rebuild leaves nothing frozen behind. Thrown like the write that such
-      // an object refuses: the merge then rebuilds the data. Not for mergeProperty, which
-      // rebuilds only if its own write fails.
-      if (path === "/" && !Object.isExtensible(node)) throw new NotWritable();
-      const entries = node as Record<string, unknown>;
-      let dropped = false;
-      let used = 0;
-      // for...in, as JSONModel's merge: it skips the holes of an array and sees its other keys
-      for (const key in entries) {
-        if (entries[key] === undefined || key === "__proto__") {
-          try {
-            delete entries[key];
-          } catch (error) {
-            throw refused(error);
-          }
-          dropped = true;
-        } else {
-          // Only an array index counts for the length, not a key like "1.5"
-          const index = Number(key);
-          if (list && index >= used && String(index >>> 0) === key) used = index + 1;
-          visit(entries[key], key);
-        }
-      }
-      const shorter = list && used < node.length;
-      if (shorter) {
-        try {
-          node.length = used;
-        } catch (error) {
-          throw refused(error);
-        }
-      }
-      if (dropped || shorter) changed(node, shorter);
-    };
-    walk(root);
-    return noticed;
   }
-
-  /**
-   * In-place merge + signal notification in a single pass.
-   *
-   * Walks the payload, compares against existing data, overwrites in-place,
-   * and fires signals for changed paths, instead of a deep clone of all data.
-   *
-   * Incoming object/array values are cloned via deepExtend to prevent
-   * the caller from holding references into the model's internal data.
-   *
-   * @returns `true` if any property within this subtree changed.
-   */
-  /** The list bindings that a merge has not yet told of a changed row, by the path above their rows */
-  private _mergeLists: Map<string, SignalListBinding[]> | undefined;
 
   private _startMerge(): void {
     for (const binding of this._listBindings) binding._beforeMerge();
-  }
-
-  private _listsByPath(): Map<string, SignalListBinding[]> {
-    const lists = new Map<string, SignalListBinding[]>();
-    for (const binding of this._listBindings) {
-      const below = binding._below;
-      // Not subscribed: above nothing
-      if (!below) continue;
-      const same = lists.get(below);
-      if (same) same.push(binding);
-      else lists.set(below, [binding]);
-    }
-    return lists;
-  }
-
-  private _mergeInPlace(
-    target: Record<string, unknown>,
-    source: Record<string, unknown>,
-    basePath: string,
-  ): boolean {
-    let changed = false;
-    const hasSignals = this.registry.size > 0;
-
-    // for...in, as JSONModel's merge: inherited keys of the payload are merged too
-    for (const key in source) {
-      // Like JSONModel's merge
-      if (key === "__proto__") {
-        continue;
-      }
-      const childPath = basePath ? `${basePath}/${key}` : `/${key}`;
-      // Own properties only: an inherited one ("constructor") is not merged into
-      const oldValue = Object.hasOwn(target, key) ? target[key] : undefined;
-      let newValue = source[key];
-      // Like JSONModel's deepExtend: an undefined value in the payload changes nothing.
-      // Nor does the object that is there already; data that refers to itself ends here.
-      if (newValue === undefined || (newValue === oldValue && typeof newValue === "object")) {
-        continue;
-      }
-      // An array of plain values is not changed in place: a control holds the array it
-      // wrote (the selected keys of a sap.m.MultiComboBox) and takes it for its old value
-      let replaced = false;
-      if (
-        Array.isArray(oldValue) &&
-        Array.isArray(newValue) &&
-        // shortcut: the copy below walks the length, which for an array with one entry
-        // far out is most of it holes; such an array is merged in place by its keys
-        oldValue.length <= 1_000_000 &&
-        newValue.length <= 1_000_000 &&
-        !oldValue.some((item) => item !== null && typeof item === "object") &&
-        // An array that holds more than its elements is merged in place, key by key
-        !hasNamedKeys(oldValue) &&
-        !hasNamedKeys(newValue)
-      ) {
-        const merged: unknown[] = oldValue.slice();
-        newValue.forEach((item, index) => {
-          if (item !== undefined) merged[index] = item;
-        });
-        if (
-          merged.length === oldValue.length &&
-          merged.every((item, index) => Object.is(item, oldValue[index]))
-        ) {
-          continue;
-        }
-        newValue = merged;
-        replaced = true;
-      }
-
-      if (
-        !replaced &&
-        ((Array.isArray(oldValue) && Array.isArray(newValue)) ||
-          (isPlainObject(oldValue) && isPlainObject(newValue)))
-      ) {
-        // Same container type (both arrays or both plain objects): recurse in-place.
-        // Arrays are merged by index, matching deepExtend behavior.
-        if (
-          this._mergeInPlace(
-            oldValue as Record<string, unknown>,
-            newValue as Record<string, unknown>,
-            childPath,
-          )
-        ) {
-          changed = true;
-        }
-      } else if (
-        !Object.is(oldValue, newValue) &&
-        // Equal non-merged objects (e.g. two Dates with the same time or two equal class
-        // instances) are no change for bindings or JSONModel
-        !(
-          typeof oldValue === "object" &&
-          oldValue !== null &&
-          typeof newValue === "object" &&
-          newValue !== null &&
-          deepEqual(oldValue, newValue)
-        )
-      ) {
-        changed = true;
-        // A list binding compares values: another instance with the same content is no change
-        let rowChanged: boolean | undefined;
-        // Dropped at the end of the merge: see the finally of its callers
-        const lists = (this._mergeLists ??= this._listsByPath());
-        // The paths above the value, not every list of the model: a table with a Select in
-        // each row has thousands
-        for (let at = 0; at !== -1 && lists.size > 0; at = childPath.indexOf("/", at + 1)) {
-          const below = childPath.substring(0, at + 1);
-          const bindings = lists.get(below);
-          if (bindings && (rowChanged ??= !deepEqual(oldValue, newValue))) {
-            for (const binding of bindings) binding._onRowChange();
-            // Once per merge is enough
-            lists.delete(below);
-          }
-        }
-        // Clone incoming arrays and plain objects to prevent external mutation, with the
-        // function JSONModel's merge uses: class instances inside stay the same instances.
-        let stored = newValue;
-        if (Array.isArray(newValue)) {
-          stored = deepExtend([], newValue);
-        } else if (isPlainObject(newValue)) {
-          stored = deepExtend({}, newValue);
-        }
-        try {
-          target[key] = stored;
-        } catch (error) {
-          throw refused(error);
-        }
-        if (hasSignals) {
-          this.registry.set(childPath, target[key]);
-          this.registry.invalidateChildren(childPath, this._readPath);
-          // A merged length decides which elements exist
-          if (key === "length" && Array.isArray(target)) {
-            this.registry.invalidateChildren(basePath || "/", this._readPath);
-          }
-        }
-      }
-    }
-    if (changed && hasSignals) {
-      // Update the base path signal (the object reference hasn't changed, but contents have).
-      // Parent invalidation above the merge root is handled once by the top-level caller.
-      const effectivePath = basePath || "/";
-      this.registry.set(effectivePath, target);
-      if (Array.isArray(target)) {
-        this.registry.set(lengthPath(effectivePath), target.length);
-      }
-    }
-    return changed;
   }
 
   /** Used by binding classes, not part of the public API. @internal */
