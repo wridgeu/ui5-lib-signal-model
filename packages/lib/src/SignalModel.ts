@@ -1,6 +1,7 @@
 import ClientModel from "sap/ui/model/ClientModel";
 import Log from "sap/base/Log";
 import deepExtend from "sap/base/util/deepExtend";
+import type BaseObject from "sap/ui/base/Object";
 import type Binding from "sap/ui/model/Binding";
 import type Context from "sap/ui/model/Context";
 import SignalRegistry, { type Subscriber } from "./SignalRegistry";
@@ -61,7 +62,7 @@ function asInternal(self: ClientModel): ClientModelInternal {
  * @since 0.1.0
  */
 export default class SignalModel<T extends object = Record<string, unknown>> extends ClientModel {
-  private registry: SignalRegistry;
+  private _registry: SignalRegistry;
   /** The subscribed list bindings: a merge has to reach them. Used by SignalListBinding. @internal */
   readonly _listBindings = new Set<SignalListBinding>();
   /** Nesting depth of model-owned writes: with `observe`, setters must not check while > 0. */
@@ -71,9 +72,9 @@ export default class SignalModel<T extends object = Record<string, unknown>> ext
    * looked, until something is written that could bring it back.
    */
   private _mayHoldUndefined = true;
-  private autoCreatePaths: boolean;
-  private strictLeafCheck: boolean;
-  private syncUpdates: boolean;
+  private _autoCreatePaths: boolean;
+  private _strictLeafCheck: boolean;
+  private _syncUpdates: boolean;
   /**
    * Whether nothing has overridden how the model reads: only then may a binding take the
    * value of a signal for what getProperty() returns. Asked when a binding subscribes, as
@@ -84,7 +85,7 @@ export default class SignalModel<T extends object = Record<string, unknown>> ext
   _plainReads(): boolean {
     return this.getProperty === baseGetProperty && this._getObject === baseGetObject;
   }
-  private observe: boolean;
+  private _observe: boolean;
   private _loader: DataLoader<T>;
   declare oData: T;
 
@@ -100,7 +101,7 @@ export default class SignalModel<T extends object = Record<string, unknown>> ext
       fireRequestCompleted: (parameters) => asInternal(this).fireRequestCompleted(parameters),
       fireRequestFailed: (errorInfo) => this.fireRequestFailed(errorInfo),
     });
-    this.registry = new SignalRegistry((path, value) => {
+    this._registry = new SignalRegistry((path, value) => {
       // set() returns nothing, so a refused write is at least logged
       if (!this.setProperty(path, value)) {
         Log.warning(
@@ -112,10 +113,10 @@ export default class SignalModel<T extends object = Record<string, unknown>> ext
     });
     // JSONModel's second argument is bObserve
     const settings = typeof options === "boolean" ? { observe: options } : (options ?? {});
-    this.autoCreatePaths = settings.autoCreatePaths ?? false;
-    this.strictLeafCheck = settings.strictLeafCheck ?? false;
-    this.observe = settings.observe ?? false;
-    this.syncUpdates = false;
+    this._autoCreatePaths = settings.autoCreatePaths ?? false;
+    this._strictLeafCheck = settings.strictLeafCheck ?? false;
+    this._observe = settings.observe ?? false;
+    this._syncUpdates = false;
 
     if (typeof dataOrUrl === "string") {
       this.oData = {} as T;
@@ -127,12 +128,12 @@ export default class SignalModel<T extends object = Record<string, unknown>> ext
       if (dataOrUrl && typeof dataOrUrl === "object") this.setData(dataOrUrl);
     }
     // Only now: the first data has no bindings to tell, and those of other models can wait
-    this.syncUpdates = settings.syncUpdates ?? false;
+    this._syncUpdates = settings.syncUpdates ?? false;
   }
 
   /** An assignment by the model itself: the setter of observed data must not check. */
   private _assign(target: Record<string, unknown>, key: string, value: unknown): void {
-    if (!this.observe) {
+    if (!this._observe) {
       target[key] = value;
       return;
     }
@@ -150,7 +151,7 @@ export default class SignalModel<T extends object = Record<string, unknown>> ext
    * checkUpdate().
    */
   private _observeData(root: unknown, at?: object, atKey?: string | number): void {
-    if (!this.observe) return;
+    if (!this._observe) return;
     // Each object once: data may refer to itself
     const seen = new WeakSet<object>();
     const observe = (value: unknown, parent?: object, key: string | number = ""): void => {
@@ -347,7 +348,7 @@ export default class SignalModel<T extends object = Record<string, unknown>> ext
       if (!(Array.isArray(current) || isPlainObject(current))) {
         this.oData = deepExtend({}, current as object) as T;
         this._mayHoldUndefined = false;
-        if (this.registry.size > 0) this.registry.invalidateAll(this._readPath);
+        if (this._registry.size > 0) this._registry.invalidateAll(this._readPath);
       }
       // In-place merge: walk the payload and apply changes directly to this.oData
       const mergeCtx = this._createMergeContext();
@@ -369,7 +370,7 @@ export default class SignalModel<T extends object = Record<string, unknown>> ext
         if (!(error instanceof NotWritable)) throw error;
         this.oData = deepExtend(Array.isArray(this.oData) ? [] : {}, this.oData, data) as T;
         this._mayHoldUndefined = false;
-        if (this.registry.size > 0) this.registry.invalidateAll(this._readPath);
+        if (this._registry.size > 0) this._registry.invalidateAll(this._readPath);
       } finally {
         this._writeDepth--;
         // Also after an error of the payload: the rows it changed until then are changed
@@ -383,8 +384,8 @@ export default class SignalModel<T extends object = Record<string, unknown>> ext
       this.oData = data as T;
       this._mayHoldUndefined = true;
       this._observeData(this.oData);
-      if (this.registry.size > 0) {
-        this.registry.invalidateAll(this._readPath);
+      if (this._registry.size > 0) {
+        this._registry.invalidateAll(this._readPath);
       }
     }
     this._told();
@@ -464,7 +465,7 @@ export default class SignalModel<T extends object = Record<string, unknown>> ext
       this._mayHoldUndefined = true;
     }
     if (!parent) {
-      const created = this.autoCreatePaths && this._createPath(objectPath);
+      const created = this._autoCreatePaths && this._createPath(objectPath);
       if (!created) {
         return false;
       }
@@ -473,14 +474,22 @@ export default class SignalModel<T extends object = Record<string, unknown>> ext
 
     // Not `in`: a name the object only inherits (toString) is no property of the data. A
     // primitive as parent is left to the assignment, which throws.
-    if (this.strictLeafCheck && Object(parent) === parent && !Object.hasOwn(parent, propertyName)) {
+    if (
+      this._strictLeafCheck &&
+      Object(parent) === parent &&
+      !Object.hasOwn(parent, propertyName)
+    ) {
       // Objects that autoCreatePaths created on the way are there
       this._told();
       return false;
     }
     // The setter of observed data checks the bindings at once, in JSONModel also for an
     // asynchronous write. A key that is new has no setter yet.
-    if (asyncUpdate && this.observe && Object.getOwnPropertyDescriptor(parent, propertyName)?.set) {
+    if (
+      asyncUpdate &&
+      this._observe &&
+      Object.getOwnPropertyDescriptor(parent, propertyName)?.set
+    ) {
       asyncUpdate = false;
     }
     // While the bindings are being told, JSONModel's later ones read the data as it is,
@@ -494,7 +503,7 @@ export default class SignalModel<T extends object = Record<string, unknown>> ext
     const before = had ? parent[propertyName] : undefined;
     // Also to a truthy primitive, as in JSONModel: the assignment throws a TypeError
     this._assign(parent, propertyName, value);
-    if (this.observe) {
+    if (this._observe) {
       // A new key has no setter yet. JSONModel leaves it and what is below it unobserved.
       const written = Object.getOwnPropertyDescriptor(parent, propertyName);
       // Only on plain data, as everywhere: not on a class instance or a function
@@ -507,11 +516,11 @@ export default class SignalModel<T extends object = Record<string, unknown>> ext
       }
     }
 
-    if (this.registry.size > 0) {
+    if (this._registry.size > 0) {
       const notify = (): void => {
         // What the data holds now: a setter or a typed array can store another value
         const stored = parent[propertyName];
-        this.registry.set(resolvedPath, stored);
+        this._registry.set(resolvedPath, stored);
         // The value that was there: the objects above it are only brought along. A list
         // checks its rows, a binding on one of the objects compares; told of a change, it
         // would take away what a user is typing into its field.
@@ -524,19 +533,19 @@ export default class SignalModel<T extends object = Record<string, unknown>> ext
               Object.is(before.getTime(), stored.getTime()));
         this._invalidateParentSignals(resolvedPath, kept);
         // Also for primitives: a binding may point below one (e.g. "/name/length")
-        this.registry.invalidateChildren(resolvedPath, this._readPath);
+        this._registry.invalidateChildren(resolvedPath, this._readPath);
         // An array write changes more than the written path: its length, or,
         // when the length itself is written, which elements exist.
         if (Array.isArray(parent)) {
           if (propertyName === "length") {
-            this.registry.invalidateChildren(objectPath, this._readPath);
+            this._registry.invalidateChildren(objectPath, this._readPath);
           } else {
-            this.registry.set(lengthPath(objectPath), parent.length);
+            this._registry.set(lengthPath(objectPath), parent.length);
           }
         }
       };
       if (asyncUpdate) {
-        this.registry.withDeferred(notify);
+        this._registry.withDeferred(notify);
       } else {
         notify();
       }
@@ -551,7 +560,7 @@ export default class SignalModel<T extends object = Record<string, unknown>> ext
    * without it after a write that reached a list or tree binding: see listWaits().
    */
   private _told(): void {
-    if (this.syncUpdates || listWaits(this)) flushNow(this);
+    if (this._syncUpdates || listWaits(this)) flushNow(this);
   }
 
   /** For a signal: a computed above its path that fails leaves it nothing to hold. */
@@ -659,14 +668,14 @@ export default class SignalModel<T extends object = Record<string, unknown>> ext
             value as object,
           );
         } finally {
-          if (this.registry.size > 0) this.registry.invalidateAll(this._readPath);
+          if (this._registry.size > 0) this._registry.invalidateAll(this._readPath);
           for (const binding of this._listBindings) binding._onMerge("/");
           this._observeData(this.oData);
         }
         this._told();
         return true;
       }
-      if (changed && this.registry.size > 0) {
+      if (changed && this._registry.size > 0) {
         for (const binding of this._listBindings) binding._onMerge(resolvedPath);
         this._invalidateParentSignals(resolvedPath);
       }
@@ -792,7 +801,7 @@ export default class SignalModel<T extends object = Record<string, unknown>> ext
     this._mayHoldUndefined = true;
     return reconcileCheckUpdate(forceUpdate, asyncMode, {
       model: this,
-      registry: this.registry,
+      registry: this._registry,
       getBindings: () => asInternal(this).getBindings(),
       readPath: this._readPath,
       clearPendingAsync: () => clearDeferred(this),
@@ -827,17 +836,17 @@ export default class SignalModel<T extends object = Record<string, unknown>> ext
     // has a state signal from before that computed was created.
     // Search bottom-up (closest ancestor first) so bindings track the
     // most specific computed. Uses lastIndexOf to avoid array allocation.
-    if (this.registry.hasComputeds && !this.registry.isComputed(path)) {
+    if (this._registry.hasComputeds && !this._registry.isComputed(path)) {
       let idx = path.lastIndexOf("/");
       while (idx > 0) {
-        const above = this.registry.computedAt(path, idx);
+        const above = this._registry.computedAt(path, idx);
         if (above) return above;
         idx = path.lastIndexOf("/", idx - 1);
       }
     }
 
-    const computed = this.registry.hasComputeds && this.registry.getComputed(path);
-    return computed || this.registry.getOrCreate(path, baseGetObject.call(this, path), pin);
+    const computed = this._registry.hasComputeds && this._registry.getComputed(path);
+    return computed || this._registry.getOrCreate(path, baseGetObject.call(this, path), pin);
   }
 
   /** Per computed: its dependencies, and the state signals among them that it keeps alive */
@@ -893,15 +902,15 @@ export default class SignalModel<T extends object = Record<string, unknown>> ext
     // A copy: the caller's array may change, the dependencies of the computed do not
     deps = [...deps];
     const nested = this._findComputedAncestor(path) !== null;
-    const pinned = new Set(deps.filter((dep) => !this.registry.isComputed(dep)));
-    for (const dep of pinned) this.registry.getOrCreate(dep, this._readPath(dep), true);
+    const pinned = new Set(deps.filter((dep) => !this._registry.isComputed(dep)));
+    for (const dep of pinned) this._registry.getOrCreate(dep, this._readPath(dep), true);
     let result: Signal.Computed<unknown>;
     try {
-      result = this.registry.addComputed(path, deps, fn, this._readDependency);
+      result = this._registry.addComputed(path, deps, fn, this._readDependency);
     } catch (error) {
       // Nothing has changed: the signals created for its dependencies go again, and what
       // its first run made the registry keep
-      for (const dep of pinned) this.registry.unpin(dep);
+      for (const dep of pinned) this._registry.unpin(dep);
       this._forgetUnread(deps);
       throw error;
     }
@@ -915,7 +924,7 @@ export default class SignalModel<T extends object = Record<string, unknown>> ext
     this._countReads(deps, 1);
     // Bindings at this path or below it have to follow the new computed. They are on state
     // signals, which the index lists, unless they follow a computed further up.
-    this._resubscribe(nested ? this._subscribedAt(path) : [path, ...this.registry.below(path)]);
+    this._resubscribe(nested ? this._subscribedAt(path) : [path, ...this._registry.below(path)]);
     this._told();
     return result;
   }
@@ -925,7 +934,7 @@ export default class SignalModel<T extends object = Record<string, unknown>> ext
    * @since 0.1.0
    */
   removeComputed(path: string): void {
-    if (!this.registry.removeComputed(path, this._readDependency)) return;
+    if (!this._registry.removeComputed(path, this._readDependency)) return;
     this._writes++;
     const own = this._deps.get(path);
     this._deps.delete(path);
@@ -934,12 +943,12 @@ export default class SignalModel<T extends object = Record<string, unknown>> ext
     // keep it alive as they do with their other dependencies
     for (const other of this._readAt.has(path) ? this._deps.values() : []) {
       if (other.all.includes(path) && !other.pinned.has(path)) {
-        this.registry.getOrCreate(path, this._readPath(path), true);
+        this._registry.getOrCreate(path, this._readPath(path), true);
         other.pinned.add(path);
       }
     }
-    this.registry.release(path);
-    for (const dep of own?.pinned ?? []) this.registry.unpin(dep);
+    this._registry.release(path);
+    for (const dep of own?.pinned ?? []) this._registry.unpin(dep);
     // What the registry keeps for the readers of a path goes with the last of them: here
     // for the path itself, and for the paths this computed read
     this._forgetUnread([path, ...(own?.all ?? [])]);
@@ -959,14 +968,14 @@ export default class SignalModel<T extends object = Record<string, unknown>> ext
     this._writes++;
     this._mayHoldUndefined = true;
     promoteDeferred(this);
-    this.registry.sync(path, this._readPath);
+    this._registry.sync(path, this._readPath);
     // A list below whose array got a row is the same array: it checks itself
-    this.registry.tellBelow(path);
+    this._registry.tellBelow(path);
     // What has changed below is news for the lists at the path and above it, which sort
     // and filter by it: they check their rows. The signals stay as they are: a computed on
     // an object that is still the same does not run.
     for (let at = path; ; at = at.substring(0, at.lastIndexOf("/")) || "/") {
-      this.registry.tell(at);
+      this._registry.tell(at);
       if (at === "/") break;
     }
   }
@@ -975,7 +984,7 @@ export default class SignalModel<T extends object = Record<string, unknown>> ext
   private _forgetUnread(paths: string[]): void {
     for (const start of paths) {
       for (let at = start; at.length > 1; at = at.substring(0, at.lastIndexOf("/"))) {
-        if (this.registry.remembers(at) && !this._isRead(at)) this.registry.forget(at);
+        if (this._registry.remembers(at) && !this._isRead(at)) this._registry.forget(at);
       }
     }
   }
@@ -1001,7 +1010,7 @@ export default class SignalModel<T extends object = Record<string, unknown>> ext
 
   /** Used by binding classes to check whether a signal is registered directly at `path`. @internal */
   _getExactSignal(path: string): Signal.State<unknown> | Signal.Computed<unknown> | undefined {
-    return this.registry.get(path);
+    return this._registry.get(path);
   }
 
   private _resolvePath(path: string, context?: Context): string | undefined {
@@ -1033,7 +1042,7 @@ export default class SignalModel<T extends object = Record<string, unknown>> ext
 
     // Computed signals live in the registry, not in oData.
     // Return the computed value so list/tree bindings can see it.
-    const computed = this.registry.hasComputeds && this.registry.getComputed(resolvedPath);
+    const computed = this._registry.hasComputeds && this._registry.getComputed(resolvedPath);
     if (computed) {
       return computed.get();
     }
@@ -1043,7 +1052,7 @@ export default class SignalModel<T extends object = Record<string, unknown>> ext
     }
 
     let start = 1;
-    if (this.registry.hasComputeds) {
+    if (this._registry.hasComputeds) {
       // The closest computed above the path. One above that one is not read: it would
       // become a dependency of the reader, and its error the reader's.
       for (
@@ -1051,7 +1060,7 @@ export default class SignalModel<T extends object = Record<string, unknown>> ext
         idx > 0;
         idx = resolvedPath.lastIndexOf("/", idx - 1)
       ) {
-        const above = this.registry.computedAt(resolvedPath, idx);
+        const above = this._registry.computedAt(resolvedPath, idx);
         if (above) {
           node = above.get();
           start = idx + 1;
@@ -1067,10 +1076,10 @@ export default class SignalModel<T extends object = Record<string, unknown>> ext
    * of it, is a computed signal. Returns `null` if no computed is in the path.
    */
   private _findComputedAncestor(resolvedPath: string): string | null {
-    if (!this.registry.hasComputeds) {
+    if (!this._registry.hasComputeds) {
       return null;
     }
-    if (this.registry.isComputed(resolvedPath)) {
+    if (this._registry.isComputed(resolvedPath)) {
       return resolvedPath;
     }
     // From the top, without an array of the segments: this runs on every write
@@ -1079,7 +1088,7 @@ export default class SignalModel<T extends object = Record<string, unknown>> ext
       idx !== -1;
       idx = resolvedPath.indexOf("/", idx + 1)
     ) {
-      if (this.registry.computedAt(resolvedPath, idx)) return resolvedPath.substring(0, idx);
+      if (this._registry.computedAt(resolvedPath, idx)) return resolvedPath.substring(0, idx);
     }
     return null;
   }
@@ -1117,7 +1126,7 @@ export default class SignalModel<T extends object = Record<string, unknown>> ext
         createdAt ||= current + "/" + part;
         // A new element can grow the array
         if (Array.isArray(node)) {
-          this.registry.set(lengthPath(current), node.length);
+          this._registry.set(lengthPath(current), node.length);
         }
       } else if (!isContainer(node[part])) {
         return undefined;
@@ -1127,30 +1136,30 @@ export default class SignalModel<T extends object = Record<string, unknown>> ext
     }
     // Notified here, because strictLeafCheck can still reject the write itself.
     // Bindings below a created object showed the null that was there before.
-    if (createdAt && this.registry.size > 0) {
-      this.registry.set(createdAt, baseGetObject.call(this, createdAt));
+    if (createdAt && this._registry.size > 0) {
+      this._registry.set(createdAt, baseGetObject.call(this, createdAt));
       this._invalidateParentSignals(createdAt);
-      this.registry.invalidateChildren(createdAt, this._readPath);
+      this._registry.invalidateChildren(createdAt, this._readPath);
     }
     return node;
   }
 
   private _invalidateParentSignals(path: string, above = false): void {
-    if (this.registry.minDepth >= depthOf(path)) {
+    if (this._registry.minDepth >= depthOf(path)) {
       return;
     }
     let idx = path.lastIndexOf("/");
     while (idx > 0) {
       const parentPath = path.substring(0, idx);
-      this.registry.refresh(parentPath, this._readPath, false, above);
+      this._registry.refresh(parentPath, this._readPath, false, above);
       idx = path.lastIndexOf("/", idx - 1);
     }
-    this.registry.refresh("/", this._readPath, false, above);
+    this._registry.refresh("/", this._readPath, false, above);
   }
 
   private _createMergeContext(): MergeContext {
     return {
-      registry: this.registry,
+      registry: this._registry,
       listBindings: this._listBindings,
       readPath: this._readPath,
       invalidateParentSignals: (path, above) => this._invalidateParentSignals(path, above),
@@ -1163,30 +1172,41 @@ export default class SignalModel<T extends object = Record<string, unknown>> ext
 
   /** Used by binding classes, not part of the public API. @internal */
   _subscribe(path: string, binding: Subscriber): void {
-    this.registry.subscribe(path, binding);
+    this._registry.subscribe(path, binding);
   }
 
   /** Used by binding classes, not part of the public API. @internal */
   _unsubscribe(path: string, binding: Subscriber): void {
-    this.registry.unsubscribe(path, binding);
+    this._registry.unsubscribe(path, binding);
   }
 
   /** Used by binding classes to share one computed Watcher per model. @internal */
   _watchComputed(computed: Signal.Computed<unknown>, binding: Subscriber): void {
-    this.registry.watchComputed(computed, binding);
+    this._registry.watchComputed(computed, binding);
   }
 
   /** Used by binding classes to release a shared computed watch. @internal */
   _unwatchComputed(computed: Signal.Computed<unknown>, binding: Subscriber): void {
-    this.registry.unwatchComputed(computed, binding);
+    this._registry.unwatchComputed(computed, binding);
   }
 
   private _subscribedAt(path: string): string[] {
-    return subscribedPathsAt(this.registry, path);
+    return subscribedPathsAt(this._registry, path);
   }
 
   private _resubscribe(paths: string[]): void {
-    resubscribeBindings(paths, this.registry, (path) => this._getSignal(path));
+    resubscribeBindings(paths, this._registry, (path) => this._getSignal(path));
+  }
+
+  /** @since 0.1.0 */
+  override isA<U extends BaseObject = BaseObject>(typeName: string | string[]): this is U {
+    if (
+      typeName === "sap.ui.model.json.JSONModel" ||
+      (Array.isArray(typeName) && typeName.includes("sap.ui.model.json.JSONModel"))
+    ) {
+      return true;
+    }
+    return super.isA(typeName);
   }
 
   /** @since 0.1.0 */
@@ -1199,7 +1219,7 @@ export default class SignalModel<T extends object = Record<string, unknown>> ext
     this._listBindings.clear();
     this._deps.clear();
     this._readAt.clear();
-    this.registry.destroy();
+    this._registry.destroy();
     super.destroy();
   }
 }

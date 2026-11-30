@@ -577,7 +577,7 @@ QUnit.module("SignalPropertyBinding", () => {
   QUnit.test("a state signal goes with its last binding", async (assert) => {
     const model = new SignalModel({ rows: Array.from({ length: 2000 }, (_, n) => ({ n })) });
     // oxlint-disable-next-line typescript/no-explicit-any -- private state of the registry
-    const registry = (model as any).registry as {
+    const registry = (model as any)._registry as {
       signals: Map<string, unknown>;
       descendants: Map<string, string[]>;
     };
@@ -996,7 +996,7 @@ QUnit.module("SignalPropertyBinding", () => {
     binding.attachChange(() => {});
     binding.initialize();
     // oxlint-disable-next-line typescript/no-explicit-any -- private state of the registry
-    const registry = (model as any).registry as { minDepth: number };
+    const registry = (model as any)._registry as { minDepth: number };
     assert.strictEqual(registry.minDepth, 1);
     const deep = model.bindProperty("/a/b/c");
     deep.attachChange(() => {});
@@ -1265,12 +1265,12 @@ QUnit.module("SignalPropertyBinding", () => {
     model.bindList("/rows").initialize().getContexts(0, 10);
     model.bindTree("/rows").initialize();
     assert.strictEqual(
-      internal.registry.subscribers.size,
+      internal._registry.subscribers.size,
       0,
       "nothing is kept for a helper binding",
     );
     assert.strictEqual(internal._listBindings.size, 0);
-    assert.strictEqual(internal.registry.size, 0, "and no signal");
+    assert.strictEqual(internal._registry.size, 0, "and no signal");
     model.destroy();
   });
 

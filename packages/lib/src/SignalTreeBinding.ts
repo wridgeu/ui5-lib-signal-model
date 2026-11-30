@@ -1,3 +1,4 @@
+import type BaseObject from "sap/ui/base/Object";
 import ClientTreeBinding from "sap/ui/model/ClientTreeBinding";
 import ChangeReason from "sap/ui/model/ChangeReason";
 import type Context from "sap/ui/model/Context";
@@ -161,6 +162,17 @@ export default class SignalTreeBinding extends ClientTreeBinding {
         internal._fireChange({ reason: ChangeReason.Context });
       }
     }
+  }
+
+  /** @since 0.1.0 */
+  override isA<U extends BaseObject = BaseObject>(typeName: string | string[]): this is U {
+    if (
+      typeName === "sap.ui.model.json.JSONTreeBinding" ||
+      (Array.isArray(typeName) && typeName.includes("sap.ui.model.json.JSONTreeBinding"))
+    ) {
+      return true;
+    }
+    return super.isA(typeName);
   }
 
   /** @since 0.1.0 */
