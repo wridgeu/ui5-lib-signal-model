@@ -4,16 +4,15 @@ import deepExtend from "sap/base/util/deepExtend";
 import type Binding from "sap/ui/model/Binding";
 import type Context from "sap/ui/model/Context";
 import SignalRegistry, { type Subscriber } from "./SignalRegistry";
+import { cancelFlush, flushNow, listWaits, isFlushing, type FlushableBinding } from "./FlushQueue";
 import {
-  cancelFlush,
-  flushNow,
-  listWaits,
-  isFlushing,
-  isQueued,
-  nextOrder,
-  scheduleFlush,
-  type FlushableBinding,
-} from "./FlushQueue";
+  attachHeldBinding,
+  detachHeldBinding,
+  reconcileCheckUpdate,
+  resubscribeBindings,
+  subscribedPathsAt,
+  type BindingKeeper,
+} from "./BindingLifecycle";
 import {
   depthOf,
   isPlainObject,
@@ -45,18 +44,6 @@ type ClientModelInternal = ClientModel & {
 function asInternal(self: ClientModel): ClientModelInternal {
   return self as unknown as ClientModelInternal;
 }
-
-type BindingKeeper = { addBinding(binding: Binding): void; removeBinding(binding: Binding): void };
-type Held = FlushableBinding & {
-  _held: boolean;
-  _seenWrites: number;
-  _seenMerges?: number;
-  _missedMerge?(): void;
-  _sameAgain?: boolean;
-  _subscribedPath: string | null;
-  subscribe(): void;
-  unsubscribe(): void;
-};
 
 /**
  * Reactive UI5 model using TC39 Signals for push-based change notification.
@@ -792,42 +779,21 @@ export default class SignalModel<T extends object = Record<string, unknown>> ext
    */
   addBinding(binding: Binding): void {
     (ClientModel.prototype as unknown as BindingKeeper).addBinding.call(this, binding);
-    // Not a context binding, which follows no path
-    if (!("_held" in binding)) return;
-    const held = binding as unknown as Held;
-    held._held = true;
-    held._order = nextOrder();
-    held.subscribe();
-    // Written since the binding was last held: it has not heard of that. JSONModel's
-    // binding hears at the next write anywhere, this one in the next microtask.
-    if (held._seenWrites !== this._writes && held._subscribedPath) {
-      // A merge changes rows in place, where the comparison of a list cannot see it
-      if (held._seenMerges !== this._merges) held._missedMerge?.();
-      // The write may have been below an object the binding is on: it cannot tell, and
-      // fires once
-      held._sameAgain = true;
-      scheduleFlush(held, this._getSignal(held._subscribedPath));
-    }
+    attachHeldBinding(binding, {
+      writes: this._writes,
+      merges: this._merges,
+      getSignal: (path) => this._getSignal(path),
+    });
   }
 
   /** @internal */
   removeBinding(binding: Binding): void {
     (ClientModel.prototype as unknown as BindingKeeper).removeBinding.call(this, binding);
-    if (!("_held" in binding)) return;
-    const held = binding as unknown as Held;
-    // An update still queued is taken now, as JSONModel's binding has it. The handler that
-    // was removed is not told. A suspended binding checks at resume().
-    held._seenWrites = this._writes;
-    if (cancelFlush(held)) {
-      try {
-        held.checkUpdate();
-      } catch {
-        // A computed that fails: nothing to show
-      }
-    }
-    held._seenMerges = this._merges;
-    held._held = false;
-    held.unsubscribe();
+    detachHeldBinding(binding, {
+      writes: this._writes,
+      merges: this._merges,
+      getSignal: (path) => this._getSignal(path),
+    });
   }
 
   /** @since 0.1.0 */
@@ -896,60 +862,25 @@ export default class SignalModel<T extends object = Record<string, unknown>> ext
     if (this._writeDepth > 0) return 0;
     this._writes++;
     this._mayHoldUndefined = true;
-    // Bindings are told about writes through the model. This is for data changed without
-    // it (refresh() after a change to getData(), or an assignment to observed data): bring
-    // the signals in line, then let every binding check, as JSONModel does.
-    if (!asyncMode && this.registry.size > 0) {
-      flushNow();
-      // What is still queued then, in a flush that is running: for a binding on an object
-      // the only sign of a write below it. Noted before the signals are brought in line,
-      // which queues the bindings on computeds without any write.
-      for (const binding of asInternal(this).getBindings()) {
-        if (binding instanceof SignalPropertyBinding && isQueued(binding)) binding._owed = true;
-      }
-      // Without notifying: every binding checks below. That covers the asynchronous
-      // writes so far, as JSONModel's check cancels its timer.
-      this.registry.invalidateAll(this._readPath, false);
-      this._pendingAsyncPaths.clear();
-      if (this._bulkSyncTimer !== null) {
-        clearTimeout(this._bulkSyncTimer);
-        this._bulkSyncTimer = null;
-      }
-      // Every binding checks below, so what is queued for one is dropped: the update of a
-      // computed, which notifies its watchers itself, and those of a flush that is running
-      // when a change handler has called this
-      for (const binding of asInternal(this).getBindings()) {
-        cancelFlush(binding);
-        binding.watcher?.watch();
-      }
-    }
-    try {
-      return (ClientModel.prototype as unknown as ClientModelInternal).checkUpdate.call(
-        this,
-        forceUpdate,
-        asyncMode,
-      );
-    } catch (error) {
-      // A change handler or a computed threw, so the bindings after it were not checked.
-      // Their signals are in line already and would not tell them: they check in the flush.
-      for (const [subscribedPath, subscribed] of this.registry.subscribers) {
-        const signal = this._getSignal(subscribedPath);
-        for (const binding of subscribed instanceof Set ? subscribed : [subscribed]) {
-          scheduleFlush(binding, signal);
+    return reconcileCheckUpdate(forceUpdate, asyncMode, {
+      registry: this.registry,
+      getBindings: () => asInternal(this).getBindings(),
+      readPath: this._readPath,
+      clearPendingAsync: () => {
+        this._pendingAsyncPaths.clear();
+        if (this._bulkSyncTimer !== null) {
+          clearTimeout(this._bulkSyncTimer);
+          this._bulkSyncTimer = null;
         }
-      }
-      // A computed that is not read again never notifies its watcher again: read those now.
-      for (const binding of asInternal(this).getBindings()) {
-        for (const pending of binding.watcher?.getPending() ?? []) {
-          try {
-            pending.get();
-          } catch {
-            // a failing computed throws again at its next read
-          }
-        }
-      }
-      throw error;
-    }
+      },
+      getSignal: (path) => this._getSignal(path),
+      superCheckUpdate: (force, async) =>
+        (ClientModel.prototype as unknown as ClientModelInternal).checkUpdate.call(
+          this,
+          force,
+          async,
+        ),
+    });
   }
 
   /** @since 0.1.0 */
@@ -1325,33 +1256,12 @@ export default class SignalModel<T extends object = Record<string, unknown>> ext
     this.registry.unsubscribe(path, binding);
   }
 
-  /** Re-subscribes the bindings at `path` and below it: they have to follow another signal. */
-  /** The paths at `path` or below it that have a binding: a scan of all of them. */
   private _subscribedAt(path: string): string[] {
-    const prefix = path + "/";
-    return [...this.registry.subscribers.keys()].filter(
-      (at) => at === path || at.startsWith(prefix),
-    );
+    return subscribedPathsAt(this.registry, path);
   }
 
   private _resubscribe(paths: string[]): void {
-    // Collected first: subscribe() changes the map
-    const bindings: [string, Subscriber][] = [];
-    for (const subscribedPath of new Set(paths)) {
-      const subscribed = this.registry.subscribers.get(subscribedPath);
-      if (!subscribed) continue;
-      for (const binding of subscribed instanceof Set ? subscribed : [subscribed]) {
-        bindings.push([subscribedPath, binding]);
-      }
-    }
-    for (const [subscribedPath, binding] of bindings) {
-      // Leaving and coming back is no leaving: the path can get a computed again
-      const released = this.registry.isReleased(subscribedPath);
-      binding.subscribe();
-      if (released) this.registry.keepReleased(subscribedPath);
-      // The other signal may hold another value
-      scheduleFlush(binding, this._getSignal(subscribedPath));
-    }
+    resubscribeBindings(paths, this.registry, (path) => this._getSignal(path));
   }
 
   /** @since 0.1.0 */
