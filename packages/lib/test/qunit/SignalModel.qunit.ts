@@ -2280,7 +2280,7 @@ QUnit.module(
       "the refresh of one list lets another list on the path sort again",
       async (assert) => {
         const model = new SignalModel<Record<string, unknown>>({
-          rows: [{ n: "a" }, { n: "b" }, { n: "c" }],
+          rows: [{ n: "a" }, { n: "b", subs: [] }, { n: "c" }],
         });
         const plain = model.bindList("/rows");
         plain.attachChange(() => {});
@@ -2293,8 +2293,13 @@ QUnit.module(
         sorted.attachChange(() => {});
         sorted.getContexts(0, 10);
         (model.getProperty("/rows") as { n: string }[])[0]!.n = "z";
+        const inner = model.bindList("/rows/1/subs");
+        inner.attachChange(() => {});
+        inner.getContexts(0, 10);
+        (model.getProperty("/rows/1/subs") as unknown[]).push({});
         plain.refresh();
         await Promise.resolve();
+        assert.strictEqual(inner.getLength(), 1, "a list below, whose array got a row");
         assert.deepEqual(
           sorted.getContexts(0, 10).map((context) => context.getProperty("n") as string),
           ["z", "c", "b"],

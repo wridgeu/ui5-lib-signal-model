@@ -192,6 +192,13 @@ export default class SignalRegistry {
     if (signal) this.write(path, signal, resolver(path), true, force, above);
   }
 
+  /** As tell(), for the paths below `path`. */
+  tellBelow(path: string): void {
+    for (const below of path === "/" ? this.signals.keys() : (this.descendants.get(path) ?? [])) {
+      this.tell(below);
+    }
+  }
+
   /** Queues the update of the bindings on `path`, which check themselves: no new value. */
   tell(path: string): void {
     const signal = this.signals.get(path);
