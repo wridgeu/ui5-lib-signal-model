@@ -9,6 +9,7 @@ import SignalRegistry, { type Subscriber } from "./SignalRegistry";
 import {
   cancelFlush,
   flushNow,
+  listWaits,
   isFlushing,
   isQueued,
   nextOrder,
@@ -828,14 +829,12 @@ export default class SignalModel<T extends object = Record<string, unknown>> ext
     return true;
   }
 
-  /** Whether writes are collected: not with `syncUpdates`, which tells each at once. @internal */
-  _collects(): boolean {
-    return !this.syncUpdates;
-  }
-
-  /** With the `syncUpdates` option, the bindings are updated before the write returns. */
+  /**
+   * With the `syncUpdates` option, the bindings are updated before the write returns, and
+   * without it after a write that reached a list or tree binding: see listWaits().
+   */
   private _told(): void {
-    if (this.syncUpdates) flushNow(this);
+    if (this.syncUpdates || listWaits(this)) flushNow(this);
   }
 
   private _bulkSyncTimer: ReturnType<typeof setTimeout> | null = null;

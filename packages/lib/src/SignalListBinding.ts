@@ -6,14 +6,7 @@ import deepExtend from "sap/base/util/deepExtend";
 import extend from "sap/base/util/extend";
 import { Signal } from "signal-polyfill";
 import type SignalModel from "./SignalModel";
-import {
-  scheduleFlush,
-  cancelFlush,
-  flushNow,
-  isQueued,
-  teardownWatcher,
-  tellItemsNow,
-} from "./FlushQueue";
+import { scheduleFlush, cancelFlush, flushNow, isQueued, teardownWatcher } from "./FlushQueue";
 
 // Runtime properties/methods not exposed by @openui5/types.
 // getResolvedPath, isRelative are on the public API and don't need casting.
@@ -330,8 +323,7 @@ export default class SignalListBinding extends ClientListBinding {
     // As JSONModel: a suspended binding does nothing unless forced
     if (this.isSuspended() && !forceUpdate) return;
     // As filter(): the event is fired at once
-    flushNow();
-    tellItemsNow(this);
+    flushNow(this.oModel);
     if (this._subscribedPath) {
       this.oModel._syncSignals(this._subscribedPath);
       // The check below covers this binding: a queued update would be a second event
@@ -436,29 +428,21 @@ export default class SignalListBinding extends ClientListBinding {
     super.destroy();
   }
 
+  /** See listWaits() in FlushQueue. @internal */
+  readonly _ofRows = true;
+
   /**
    * filter() and sort() fire their change event at once, and a list rebuilds its items in
    * it. A write from before is told first, as JSONModel has done by then: an item would
    * hear of it with the row it has moved to.
    */
-  /** Its items are told what was written to their rows before it is: see FlushQueue. @internal */
-  /** @internal */
-  readonly _beforeItsRow = true;
-
-  _itemsFirst(): string | undefined {
-    return this.oModel._collects() ? this._below || undefined : undefined;
-  }
-
   override filter(...args: Parameters<ClientListBinding["filter"]>): this {
-    flushNow();
-    // Inside a change handler nothing is flushed: the rows hear of its writes at least
-    tellItemsNow(this);
+    flushNow(this.oModel);
     return super.filter(...args);
   }
 
   override sort(...args: Parameters<ClientListBinding["sort"]>): this {
-    flushNow();
-    tellItemsNow(this);
+    flushNow(this.oModel);
     return super.sort(...args);
   }
 }

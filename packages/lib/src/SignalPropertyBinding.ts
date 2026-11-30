@@ -73,13 +73,6 @@ export default class SignalPropertyBinding extends ClientPropertyBinding {
     this._applyUpdate(self, value, forceUpdate || written || !deepEqual(value, self.oValue));
   }
 
-  /** A binding of a row, on the signal of its own path: see tellItems() in FlushQueue. @internal */
-  _itemPath(): string | undefined {
-    return this._isDirectSignal && this.isRelative() && asInternal(this).oContext
-      ? (this._subscribedPath ?? undefined)
-      : undefined;
-  }
-
   /**
    * Fast-path update invoked by FlushQueue with the already-read signal value.
    * Avoids redundant getProperty/_getObject traversal when watching the exact bound path.

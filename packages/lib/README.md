@@ -314,7 +314,7 @@ All other APIs (`setData`, `getData`, `getProperty`, `bindProperty`, `bindList`,
 
 ### Synchronous Updates
 
-By default the bindings update in a microtask, once for all writes until then. In the task of a write a control therefore still shows the old value. Code that sets that old value on the control right after the write (`model.setProperty("/name", "Server"); input.setValue("Bob")` on an input that shows "Bob") writes nothing, because for the control nothing changes; with JSONModel "Bob" is written.
+By default the bindings update in a microtask, once for all writes until then. A write that reaches a list or tree binding is the exception: it updates the bindings before it returns (see [the differences](../../docs/jsonmodel-differences.md#lists-are-told-with-every-write)). In the task of a write a control therefore still shows the old value. Code that sets that old value on the control right after the write (`model.setProperty("/name", "Server"); input.setValue("Bob")` on an input that shows "Bob") writes nothing, because for the control nothing changes; with JSONModel "Bob" is written.
 
 Change handlers that write are the other case: the handlers of what a handler writes run when it has returned, not in the middle of it as with JSONModel, so handlers that depend on each other's order can end with other data.
 

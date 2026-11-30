@@ -1862,5 +1862,38 @@ QUnit.module(
       assert.deepEqual(told, ["list", "b", "field"], "in the order of their first handler");
       model.destroy();
     });
+
+    QUnit.test(
+      "a write that reaches a list is told before it returns, others are collected",
+      async (assert) => {
+        const model = new SignalModel<Record<string, unknown>>({
+          form: { a: 1 },
+          rows: [{ n: 1 }],
+        });
+        const told: string[] = [];
+        const field = model.bindProperty("/form/a");
+        field.attachChange(() => told.push("field"));
+        field.initialize();
+        const list = model.bindList("/rows");
+        list.attachChange(() => told.push("list"));
+        list.initialize();
+        list.getContexts(0, 10);
+        const cell = model.bindProperty("n", model.createBindingContext("/rows/0"));
+        cell.attachChange(() => told.push("cell"));
+        cell.initialize();
+        told.length = 0;
+
+        model.setProperty("/form/a", 2);
+        assert.deepEqual(told, [], "a field of a form: collected");
+        model.setProperty("/rows/0/n", 2);
+        assert.deepEqual(told, ["field", "cell"], "a row: told, with what was queued");
+        told.length = 0;
+        model.setProperty("/rows", [{ n: 3 }, { n: 4 }]);
+        assert.deepEqual(told, ["list", "cell"], "the rows: told");
+        await Promise.resolve();
+        assert.deepEqual(told, ["list", "cell"], "and not again");
+        model.destroy();
+      },
+    );
   },
 );
