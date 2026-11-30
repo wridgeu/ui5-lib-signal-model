@@ -2,7 +2,7 @@
 
 Background to the [computed signals](../packages/lib/README.md#computed-signals) of SignalModel: what is notified when a computed re-evaluates, why a computed is one unit, and how to keep its dependencies narrow.
 
-When a computed re-evaluates, **all** bindings that resolve through it are notified, including sub-path bindings. Each notified binding on a primitive compares its old value to its new value, and only bindings whose value actually changed trigger a DOM update. A binding on an object or array always counts as changed.
+When a computed re-evaluates, **all** bindings that resolve through it are notified, including sub-path bindings. Each notified binding on a primitive compares its old value to its new value, and only bindings whose value actually changed trigger a DOM update. A binding on an object or array counts as changed each time the computed has run again.
 
 ```typescript
 model.createComputed("/computedRows", ["/sourceRows"], (rows) =>

@@ -73,7 +73,8 @@ type ValueAt<T, P extends string> = P extends `/${number}`
  * Options for the SignalModel constructor.
  *
  * Default configuration matches JSONModel behavior (drop-in parity).
- * Both flags opt-in to extended behavior beyond JSONModel.
+ * `autoCreatePaths` and `strictLeafCheck` go beyond JSONModel, `observe` is its `bObserve`,
+ * and `syncUpdates` restores its timing.
  */
 export interface SignalModelOptions {
   /**

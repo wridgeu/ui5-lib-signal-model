@@ -181,7 +181,7 @@ model.createComputed("/fullName", ["/firstName", "/lastName"], (first, last) => 
 
 ### Computed Signal Immutability
 
-Computed signals are **define-once**: `createComputed` throws a `TypeError` on a path that already holds a computed, on a path or a dependency that is not absolute or ends with a slash, on dependencies that lead back to the path, and on a path that was already read as plain data on exactly that path: through a binding, through `getSignal`, or as a dependency of another computed. So create a computed before the computeds that depend on it. A binding on a path below it (`/user/name` before `createComputed("/user", …)`) is fine and follows the computed. To redefine a computed, call `removeComputed` first; a path that had a computed can get a new one at any time, also while bindings are on it.
+Computed signals are **define-once**: `createComputed` throws a `TypeError` on a path that already holds a computed, on a path or a dependency that is not absolute or ends with a slash, on dependencies that lead back to the path, and on a path that was already read as plain data on exactly that path: through a binding with a change handler (every binding of a control), through `getSignal`, or as a dependency of another computed. So create a computed before the computeds that depend on it. A binding on a path below it (`/user/name` before `createComputed("/user", …)`) is fine and follows the computed. To redefine a computed, call `removeComputed` first. The path can get a new one as long as a binding that was on it stays, or nothing has read it as plain data since; a binding or a `getSignal` that arrives after the removal makes it a path like any other.
 
 ```typescript
 model.createComputed("/total", ["/price", "/tax"], (p, t) => p * (1 + t));
@@ -215,7 +215,7 @@ A `Signal.Computed` has a fixed function, so changing what a path derives means 
 | Bindings on the path or below it (property, list, tree) | follow the computed                 | follow the model's data at the path |
 | Computeds that depend on the path or on a path below it | run again with the computed's value | run again with the model's data     |
 
-A binding on exactly the path makes `createComputed` throw, as described above, unless a computed was there before and has been removed. The bindings re-subscribe at once and check their value in the next microtask, so a control shows the new value without a write to one of the inputs.
+A binding on exactly the path makes `createComputed` throw, as described above, unless it was on the path already when a computed there was removed. The bindings re-subscribe at once and check their value in the next microtask, so a control shows the new value without a write to one of the inputs.
 
 ```mermaid
 flowchart LR
@@ -268,7 +268,7 @@ model.createComputed("/activeItems", ["/items"], (items: unknown) =>
 // <List items="{/activeItems}"> <StandardListItem title="{name}" /> </List>
 ```
 
-In a path like `/currentUser/name`, the model resolves `/currentUser` as a computed signal, calls its derivation function, then navigates `.name` within the returned object. Only **one** computed "pivot" can exist per path -- everything below it is plain object traversal.
+In a path like `/currentUser/name`, the model resolves `/currentUser` as a computed signal, calls its derivation function, then navigates `.name` within the returned object. A path resolves through the closest computed at or above it; below that it is plain object traversal. A computed created below another computed is accepted and answers for its own path.
 
 **Computed paths are read-only.** `setProperty`, `mergeProperty`, and two-way bindings on computed paths (or their sub-paths) return `false` and log a warning. This matches the industry consensus: [Vue](https://vuejs.org/guide/essentials/computed.html), [MobX](https://mobx.js.org/computeds.html), [SolidJS](https://docs.solidjs.com/reference/basic-reactivity/create-memo), and [Angular Signals](https://angular.dev/guide/signals) all treat computeds as read-only.
 
@@ -299,7 +299,7 @@ model.setProperty("/a/b/c", value)
                    └────── INTERMEDIATE: {a}, {b}       ← autoCreatePaths controls this
 ```
 
-- **`autoCreatePaths: true`**: Auto-creates intermediate objects when setting a deeply nested path. `model.setProperty("/a/b/c", value)` creates `{a: {b: {}}}` if the parent path doesn't exist, instead of returning `false`. Useful for dynamic form models where the schema isn't known upfront. Only missing parents (`undefined` or `null`) are created. An existing value is never replaced: with `name: ""`, `setProperty("/name/first", "x")` still returns `false`, and with `name: "Al"` it throws a `TypeError`, as in JSONModel.
+- **`autoCreatePaths: true`**: Auto-creates intermediate objects when setting a deeply nested path. `model.setProperty("/a/b/c", value)` creates `{a: {b: {}}}` if the parent path doesn't exist, instead of returning `false`. Useful for dynamic form models where the schema isn't known upfront. Only missing parents (`undefined` or `null`) are created. An existing value is never replaced: with `name: ""`, `setProperty("/name/first", "x")` still returns `false`, and with `name: "Al"` it throws a `TypeError`, as in JSONModel. Together with `strictLeafCheck`, a write to a missing path returns `false` and leaves the parents it created behind.
 - **`observe: true`** (or `true` as the second constructor argument, like JSONModel's `bObserve`): an assignment to a property of the data object (`model.getData().name = "x"`) updates the bindings without `refresh()`. As in JSONModel, the properties of the data are replaced by getters and setters and every such assignment checks all bindings, so writes get slower. Off by default. Four bugs of JSONModel are not copied (see [the differences](https://github.com/wridgeu/ui5-lib-signal-model/blob/main/docs/jsonmodel-differences.md#observe-covers-more)).
 - **`strictLeafCheck: true`**: Rejects `setProperty` writes to leaf properties that don't exist on the parent object (returns `false`). JSONModel allows creating new properties on existing parents; this flag prevents it. `mergeProperty` with an object and a `setData` that merges still add new properties. Useful for catching typos in property names against a known schema. A key that holds `undefined` is gone after a merge (as in JSONModel), so declare the properties of such a schema with `null`.
 
@@ -332,7 +332,7 @@ The same operations run against both models in a randomized test, and UI5's own 
 
 - **A merge works on the data in place.** The data after `setData(data, true)` or `mergeProperty` equals JSONModel's, but the existing objects are changed instead of rebuilt: `getData()` stays the same object. Data you changed directly needs `refresh()` before a merge drops its `undefined` keys.
 - **Bindings update in a microtask**, not inside `setProperty`, unless the write reaches a list or tree binding. A control outside of a list shows the new value one microtask later, a control setter called before that with the value the control still shows writes nothing (the `syncUpdates` option is for such code), and an error in a formatter is logged instead of thrown out of `setProperty`.
-- **A binding on an object or array fires for every write below it**, and when the same object is set again at its path; equal content that arrives again is no change, as in JSONModel. A formatter that reads from the object always shows current content; JSONModel can keep the old text.
+- **A binding on an object or array fires for every write below it that changes a value**, and when the same object is set again at its path; equal content that arrives again is no change, as in JSONModel. A formatter that reads from the object always shows current content; JSONModel can keep the old text.
 - **A list binding keyed by the row object** does not fire after a merge that changed nothing. JSONModel's does, because its merge replaces every row object.
 - **Data changed directly in `getData()` needs `refresh()`.** JSONModel checks all bindings on every write and so finds such a change with the next write anywhere; SignalModel tells only the bindings at, above and below the written path.
 - **An asynchronous `loadData` uses `fetch`**, not `jQuery.ajax`: `MockServer` and a fake `XMLHttpRequest` do not see the request. They do see a synchronous load (`loadData(url, params, false)`).
@@ -430,7 +430,7 @@ model.destroy(); // aborts in-flight requests, clears all subscriptions
 
 As in JSONModel, the model holds a binding from its first change handler to its last. A binding that is only read from (`model.bindList("/items", null, sorters, filters).getContexts()`) is not updated and needs no `destroy()`.
 
-Three things to know about a signal you keep:
+Four things to know about a signal you keep:
 
 - Below a computed, `getSignal` returns that computed: `getSignal("/user/name")` with a computed at `/user` is the signal of the whole `/user` value.
 - A state signal is the signal of plain data. If a computed is created at its path or above it later, the signal takes the value of the computed once and no longer follows; call `getSignal` again.
