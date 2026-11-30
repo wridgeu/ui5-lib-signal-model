@@ -28,6 +28,10 @@ function asInternal(self: SignalPropertyBinding): ClientPropertyBindingInternal 
   return self as unknown as ClientPropertyBindingInternal;
 }
 
+function timeOf(value: unknown): number | undefined {
+  return value instanceof Date ? value.getTime() : undefined;
+}
+
 /**
  * Property binding that subscribes to a signal for push-based change notification.
  *
@@ -55,7 +59,7 @@ export default class SignalPropertyBinding extends ClientPropertyBinding {
    */
   _sameAgain = false;
   /** The time of the Date the binding shows: the Date itself can be changed in place */
-  private _time: number | undefined = undefined;
+  private _time = timeOf(asInternal(this).oValue);
   /** The object written by setValue, while the model still has to tell of that write */
   private _shown: unknown = undefined;
 
@@ -125,7 +129,11 @@ export default class SignalPropertyBinding extends ClientPropertyBinding {
   private _writtenBelow(value: unknown): boolean {
     const below = this._sameAgain;
     this._sameAgain = false;
-    return typeof value === "object" && value !== null && (below || this.watcher !== null);
+    return (
+      typeof value === "object" &&
+      value !== null &&
+      ((below && !(value instanceof Date)) || this.watcher !== null)
+    );
   }
 
   /** The comparison of JSONModel, and for a Date the time the binding showed */
@@ -137,7 +145,7 @@ export default class SignalPropertyBinding extends ClientPropertyBinding {
 
   private _keep(self: ClientPropertyBindingInternal, value: unknown): void {
     self.oValue = value;
-    this._time = value instanceof Date ? value.getTime() : undefined;
+    this._time = timeOf(value);
   }
 
   private _applyUpdate(

@@ -2157,5 +2157,53 @@ QUnit.module(
         model.destroy();
       },
     );
+
+    QUnit.test(
+      "a write below an object of the value that is there is no change for it",
+      async (assert) => {
+        const model = new SignalModel<Record<string, unknown>>({ f: { tags: ["a", "b"], n: 1 } });
+        const events: string[] = [];
+        for (const path of ["/f", "/f/tags", "/f/tags/0", "/"]) {
+          const binding = model.bindProperty(path);
+          binding.initialize();
+          binding.attachChange(() => events.push(path));
+        }
+        model.setProperty("/f/tags/0", "a");
+        model.setProperty("/f/tags/length", 2);
+        model.setProperty("/f/n", 1);
+        await Promise.resolve();
+        assert.deepEqual(events, [], "the same values");
+        model.setProperty("/f/m", undefined);
+        await Promise.resolve();
+        assert.deepEqual(
+          events.splice(0).toSorted(),
+          ["/", "/f"],
+          "a new key that holds undefined",
+        );
+        model.setProperty("/f/tags/0", "c");
+        await Promise.resolve();
+        assert.deepEqual(events.toSorted(), ["/", "/f", "/f/tags", "/f/tags/0"], "another value");
+        model.destroy();
+      },
+    );
+
+    QUnit.test(
+      "a Date changed in place is a change for a binding that was never initialized",
+      async (assert) => {
+        const model = new SignalModel<Record<string, unknown>>({ d: new Date(1000), o: 1 });
+        let events = 0;
+        const binding = model.bindProperty("/d");
+        binding.attachChange(() => events++);
+        model.setProperty("/o", 2);
+        await Promise.resolve();
+        assert.strictEqual(events, 0, "a write elsewhere");
+        const date = model.getProperty("/d") as Date;
+        date.setTime(2000);
+        model.setProperty("/d", date);
+        await Promise.resolve();
+        assert.strictEqual(events, 1);
+        model.destroy();
+      },
+    );
   },
 );
