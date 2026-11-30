@@ -183,8 +183,8 @@ export default class SignalModel<T extends object = Record<string, unknown>> ext
   private registry: SignalRegistry;
   /** The subscribed list bindings: a merge has to reach them. Used by SignalListBinding. @internal */
   readonly _listBindings = new Set<SignalListBinding>();
-  /** The model is assigning to its data: with `observe`, the setters must not check. */
-  private _writing = false;
+  /** Nesting depth of model-owned writes: with `observe`, setters must not check while > 0. */
+  private _writeDepth = 0;
   /**
    * The data may hold what a merge drops (see _dropUndefined). False after a merge has
    * looked, until something is written that could bring it back.
@@ -248,11 +248,11 @@ export default class SignalModel<T extends object = Record<string, unknown>> ext
       target[key] = value;
       return;
     }
-    this._writing = true;
+    this._writeDepth++;
     try {
       target[key] = value;
     } finally {
-      this._writing = false;
+      this._writeDepth--;
     }
   }
 
@@ -684,7 +684,7 @@ export default class SignalModel<T extends object = Record<string, unknown>> ext
         if (this.registry.size > 0) this.registry.invalidateAll(this._readPath);
       }
       // In-place merge: walk the payload and apply changes directly to this.oData
-      this._writing = true;
+      this._writeDepth++;
       try {
         if (this._mayHoldUndefined) {
           this._dropUndefined(this.oData, "/");
@@ -703,7 +703,7 @@ export default class SignalModel<T extends object = Record<string, unknown>> ext
         this._mayHoldUndefined = false;
         if (this.registry.size > 0) this.registry.invalidateAll(this._readPath);
       } finally {
-        this._writing = false;
+        this._writeDepth--;
         this._mergeLists = undefined;
         // Also after an error of the payload: the rows it changed until then are changed
         for (const binding of this._listBindings) binding._onMerge("/");
@@ -1035,7 +1035,7 @@ export default class SignalModel<T extends object = Record<string, unknown>> ext
       // In-place merge: walk the payload, compare, overwrite, and fire signals in one pass.
       let changed = false;
       let frozen = false;
-      this._writing = true;
+      this._writeDepth++;
       try {
         // Only this part of the data was looked at, so the flag stays
         const dropped = this._mayHoldUndefined && this._dropUndefined(existing, resolvedPath);
@@ -1053,7 +1053,7 @@ export default class SignalModel<T extends object = Record<string, unknown>> ext
         }
         frozen = true;
       } finally {
-        this._writing = false;
+        this._writeDepth--;
         this._mergeLists = undefined;
       }
       // Data that cannot be written to, like a frozen object: rebuild all data, as a merge
@@ -1220,7 +1220,7 @@ export default class SignalModel<T extends object = Record<string, unknown>> ext
    */
   checkUpdate(forceUpdate?: boolean, asyncMode?: boolean): number {
     // The setter of observed data, called by a write of the model: the write notifies
-    if (this._writing) return 0;
+    if (this._writeDepth > 0) return 0;
     this._writes++;
     this._mayHoldUndefined = true;
     // Bindings are told about writes through the model. This is for data changed without
@@ -1995,6 +1995,6 @@ function withoutEmptySegment(path: string): string {
 }
 
 // eslint-disable-next-line @typescript-eslint/unbound-method -- compared, and called with the model
-const baseGetProperty = SignalModel.prototype.getProperty;
+const baseGetProperty: unknown = SignalModel.prototype.getProperty;
 // eslint-disable-next-line @typescript-eslint/unbound-method -- as above
-const baseGetObject = SignalModel.prototype._getObject;
+const baseGetObject: (path: string, context?: object) => unknown = SignalModel.prototype._getObject;

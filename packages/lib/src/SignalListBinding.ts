@@ -106,8 +106,9 @@ function holdOwnRows(
 export default class SignalListBinding extends ClientListBinding {
   declare oModel: SignalModel;
   watcher: Signal.subtle.Watcher | null = null;
+  /** Flush delivery order assigned in addBinding(). @internal */
+  _order = 0;
   private _subscribedPath: string | null = null;
-  /** The subscribed path with a trailing slash: what the paths below this list start with */
   /** The path of the rows with a slash, "" while not subscribed. @internal */
   _below = "";
   /**

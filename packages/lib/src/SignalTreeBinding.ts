@@ -36,6 +36,8 @@ function asInternal(self: SignalTreeBinding): TreeBindingInternal {
 export default class SignalTreeBinding extends ClientTreeBinding {
   declare oModel: SignalModel;
   watcher: Signal.subtle.Watcher | null = null;
+  /** Flush delivery order assigned in addBinding(). @internal */
+  _order = 0;
   private _subscribedPath: string | null = null;
 
   /** The adapter methods of a tree control, see the end of this file. */

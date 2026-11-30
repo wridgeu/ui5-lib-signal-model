@@ -18,14 +18,17 @@ type PropertiesOf<T> = {
  * type Paths = ModelPath<Person>;
  * // "/name" | "/orders" | "/orders/${number}" | "/orders/${number}/id"
  */
-export type ModelPath<T> =
-  T extends Array<unknown>
-    ? `/${number}` | `/${number}${ModelPath<T[number]>}`
+export type ModelPath<T, Depth extends unknown[] = []> = Depth["length"] extends 10
+  ? never
+  : T extends Array<unknown>
+    ? `/${number}` | `/${number}${ModelPath<T[number], [...Depth, unknown]>}`
     : T extends object
       ? {
           [Key in string & PropertiesOf<T>]: T[Key] extends Array<unknown>
-            ? `/${Key}` | `/${Key}/${number}` | `/${Key}/${number}${ModelPath<T[Key][number]>}`
-            : `/${Key}` | `/${Key}${ModelPath<T[Key]>}`;
+            ? | `/${Key}`
+              | `/${Key}/${number}`
+              | `/${Key}/${number}${ModelPath<T[Key][number], [...Depth, unknown]>}`
+            : `/${Key}` | `/${Key}${ModelPath<T[Key], [...Depth, unknown]>}`;
         }[string & PropertiesOf<T>]
       : never;
 
@@ -40,12 +43,12 @@ export type ModelPath<T> =
 export type PathValue<T, P extends string> = unknown extends T[keyof T] ? unknown : ValueAt<T, P>;
 
 type ValueAt<T, P extends string> = P extends `/${number}`
-  ? T extends Array<infer U>
+  ? NonNullable<T> extends Array<infer U>
     ? U
     : never
-  : P extends `/${number}${infer Rest}`
-    ? T extends Array<infer U>
-      ? ValueAt<U, Rest>
+  : P extends `/${number}/${infer Rest}`
+    ? NonNullable<T> extends Array<infer U>
+      ? ValueAt<U, `/${Rest}`>
       : never
     : P extends `/${infer Key}/${number}/${infer Rest}`
       ? Key extends keyof T

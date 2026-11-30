@@ -41,6 +41,8 @@ function timeOf(value: unknown): number | undefined {
 export default class SignalPropertyBinding extends ClientPropertyBinding {
   declare oModel: SignalModel;
   watcher: Signal.subtle.Watcher | null = null;
+  /** Flush delivery order assigned in addBinding(). @internal */
+  _order = 0;
   private _subscribedPath: string | null = null;
   private _previousResolvedPath: string | undefined = undefined;
   private _isDirectSignal = false;
