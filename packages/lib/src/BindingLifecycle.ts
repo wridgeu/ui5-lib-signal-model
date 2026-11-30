@@ -114,8 +114,8 @@ export function reconcileCheckUpdate(
     // when a change handler has called this
     for (const binding of host.getBindings()) {
       cancelFlush(binding);
-      binding.watcher?.watch();
     }
+    host.registry.rearmComputedWatcher();
   }
   try {
     return host.superCheckUpdate(forceUpdate, asyncMode);
@@ -129,15 +129,7 @@ export function reconcileCheckUpdate(
       }
     }
     // A computed that is not read again never notifies its watcher again: read those now.
-    for (const binding of host.getBindings()) {
-      for (const pending of binding.watcher?.getPending() ?? []) {
-        try {
-          pending.get();
-        } catch {
-          // a failing computed throws again at its next read
-        }
-      }
-    }
+    host.registry.drainPendingComputeds();
     throw error;
   }
 }

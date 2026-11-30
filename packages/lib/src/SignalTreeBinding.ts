@@ -4,7 +4,7 @@ import type Context from "sap/ui/model/Context";
 import deepEqual from "sap/base/util/deepEqual";
 import { Signal } from "signal-polyfill";
 import type SignalModel from "./SignalModel";
-import { scheduleFlush, cancelFlush, flushNow, teardownWatcher } from "./FlushQueue";
+import { cancelFlush, flushNow } from "./FlushQueue";
 
 // Runtime properties/methods not exposed by @openui5/types.
 // getResolvedPath, isRelative are on the public API and don't need casting.
@@ -35,9 +35,9 @@ function asInternal(self: SignalTreeBinding): TreeBindingInternal {
  */
 export default class SignalTreeBinding extends ClientTreeBinding {
   declare oModel: SignalModel;
-  watcher: Signal.subtle.Watcher | null = null;
   /** Flush delivery order assigned in addBinding(). @internal */
   _order = 0;
+  private _watchedComputed: Signal.Computed<unknown> | null = null;
   private _subscribedPath: string | null = null;
 
   /** The adapter methods of a tree control, see the end of this file. */
@@ -81,7 +81,6 @@ export default class SignalTreeBinding extends ClientTreeBinding {
       this.oModel._syncSignals(this._subscribedPath);
       // The check below covers this binding: a queued update would be a second event
       cancelFlush(this);
-      this.watcher?.watch();
     }
     super.refresh(forceUpdate);
   }
@@ -101,12 +100,10 @@ export default class SignalTreeBinding extends ClientTreeBinding {
 
     const signal = this.oModel._getSignal(resolvedPath);
 
-    // The model tells the bindings on a state signal itself; only a computed needs a watcher
+    // The model tells the bindings on a state signal itself; computeds share one watcher on the registry
     if (!(signal instanceof Signal.State)) {
-      this.watcher = new Signal.subtle.Watcher(() => {
-        scheduleFlush(this, signal);
-      });
-      this.watcher.watch(signal);
+      this._watchedComputed = signal;
+      this.oModel._watchComputed(signal, this);
     }
 
     this._subscribedPath = resolvedPath;
@@ -119,8 +116,11 @@ export default class SignalTreeBinding extends ClientTreeBinding {
       this.oModel._unsubscribe(this._subscribedPath, this);
       this._subscribedPath = null;
     }
+    if (this._watchedComputed) {
+      this.oModel._unwatchComputed(this._watchedComputed, this);
+      this._watchedComputed = null;
+    }
     cancelFlush(this);
-    this.watcher = teardownWatcher(this.watcher);
   }
 
   /**

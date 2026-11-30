@@ -6,14 +6,7 @@ import deepExtend from "sap/base/util/deepExtend";
 import extend from "sap/base/util/extend";
 import { Signal } from "signal-polyfill";
 import type SignalModel from "./SignalModel";
-import {
-  scheduleFlush,
-  cancelFlush,
-  flushNow,
-  isQueued,
-  teardownWatcher,
-  deliverOne,
-} from "./FlushQueue";
+import { cancelFlush, flushNow, isQueued, deliverOne } from "./FlushQueue";
 
 // Runtime properties/methods not exposed by @openui5/types.
 // getResolvedPath, isRelative are on the public API and don't need casting.
@@ -105,9 +98,9 @@ function holdOwnRows(
  */
 export default class SignalListBinding extends ClientListBinding {
   declare oModel: SignalModel;
-  watcher: Signal.subtle.Watcher | null = null;
   /** Flush delivery order assigned in addBinding(). @internal */
   _order = 0;
+  private _watchedComputed: Signal.Computed<unknown> | null = null;
   private _subscribedPath: string | null = null;
   /** The path of the rows with a slash, "" while not subscribed. @internal */
   _below = "";
@@ -413,7 +406,6 @@ export default class SignalListBinding extends ClientListBinding {
       this.oModel._syncSignals(this._subscribedPath);
       // The check below covers this binding: a queued update would be a second event
       cancelFlush(this);
-      this.watcher?.watch();
     }
     super.refresh(forceUpdate);
   }
@@ -445,12 +437,10 @@ export default class SignalListBinding extends ClientListBinding {
 
     const signal = this.oModel._getSignal(resolvedPath);
 
-    // The model tells the bindings on a state signal itself; only a computed needs a watcher
+    // The model tells the bindings on a state signal itself; computeds share one watcher on the registry
     if (!(signal instanceof Signal.State)) {
-      this.watcher = new Signal.subtle.Watcher(() => {
-        scheduleFlush(this, signal);
-      });
-      this.watcher.watch(signal);
+      this._watchedComputed = signal;
+      this.oModel._watchComputed(signal, this);
     }
 
     this._subscribedPath = resolvedPath;
@@ -466,9 +456,12 @@ export default class SignalListBinding extends ClientListBinding {
       this._subscribedPath = null;
       this._below = "";
     }
+    if (this._watchedComputed) {
+      this.oModel._unwatchComputed(this._watchedComputed, this);
+      this._watchedComputed = null;
+    }
     this.oModel._listBindings.delete(this);
     cancelFlush(this);
-    this.watcher = teardownWatcher(this.watcher);
   }
 
   /**

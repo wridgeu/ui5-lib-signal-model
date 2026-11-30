@@ -101,9 +101,9 @@ QUnit.module("SignalTreeBinding", () => {
 
     binding.destroy();
     assert.strictEqual(
-      (binding as unknown as { watcher: unknown }).watcher,
+      (binding as unknown as { _subscribedPath: unknown })._subscribedPath,
       null,
-      "watcher is null after destroy",
+      "subscription is cleared after destroy",
     );
     model.destroy();
   });

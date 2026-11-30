@@ -4,7 +4,7 @@ import type Context from "sap/ui/model/Context";
 import deepEqual from "sap/base/util/deepEqual";
 import { Signal } from "signal-polyfill";
 import type SignalModel from "./SignalModel";
-import { scheduleFlush, cancelFlush, deliverOne, isQueued, teardownWatcher } from "./FlushQueue";
+import { cancelFlush, deliverOne, isQueued } from "./FlushQueue";
 
 // Runtime properties/methods not exposed by @openui5/types.
 // setValue and initialize are @ui5-protected on PropertyBinding and don't need casting.
@@ -40,9 +40,9 @@ function timeOf(value: unknown): number | undefined {
  */
 export default class SignalPropertyBinding extends ClientPropertyBinding {
   declare oModel: SignalModel;
-  watcher: Signal.subtle.Watcher | null = null;
   /** Flush delivery order assigned in addBinding(). @internal */
   _order = 0;
+  private _watchedComputed: Signal.Computed<unknown> | null = null;
   private _subscribedPath: string | null = null;
   private _previousResolvedPath: string | undefined = undefined;
   private _isDirectSignal = false;
@@ -134,7 +134,7 @@ export default class SignalPropertyBinding extends ClientPropertyBinding {
     return (
       typeof value === "object" &&
       value !== null &&
-      ((below && !(value instanceof Date)) || this.watcher !== null)
+      ((below && !(value instanceof Date)) || this._watchedComputed !== null)
     );
   }
 
@@ -261,7 +261,6 @@ export default class SignalPropertyBinding extends ClientPropertyBinding {
       this._owed = isQueued(this);
       this.oModel._syncSignals(this._subscribedPath);
       cancelFlush(this);
-      this.watcher?.watch();
     }
     super.refresh(forceUpdate);
   }
@@ -290,12 +289,10 @@ export default class SignalPropertyBinding extends ClientPropertyBinding {
       this.oModel._plainReads() &&
       this.oModel._getExactSignal(resolvedPath) === signal;
 
-    // The model tells the bindings on a state signal itself; only a computed needs a watcher
+    // The model tells the bindings on a state signal itself; computeds share one watcher on the registry
     if (!(signal instanceof Signal.State)) {
-      this.watcher = new Signal.subtle.Watcher(() => {
-        scheduleFlush(this, signal);
-      });
-      this.watcher.watch(signal);
+      this._watchedComputed = signal;
+      this.oModel._watchComputed(signal, this);
     }
 
     this._subscribedPath = resolvedPath;
@@ -308,11 +305,14 @@ export default class SignalPropertyBinding extends ClientPropertyBinding {
       this.oModel._unsubscribe(this._subscribedPath, this);
       this._subscribedPath = null;
     }
+    if (this._watchedComputed) {
+      this.oModel._unwatchComputed(this._watchedComputed, this);
+      this._watchedComputed = null;
+    }
     this._isDirectSignal = false;
     this._shown = undefined;
     cancelFlush(this);
     this._sameAgain = false;
-    this.watcher = teardownWatcher(this.watcher);
   }
 
   /**
