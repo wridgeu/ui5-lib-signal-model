@@ -2356,5 +2356,72 @@ QUnit.module(
       assert.ok(model.setProperty("/list/length", 0));
       model.destroy();
     });
+
+    QUnit.test(
+      "a binding on an object of a row that moved follows its own path",
+      async (assert) => {
+        for (const model of [
+          new JSONModel({ rows: [{ st: { s: "None" } }, { st: { s: "None" } }] }),
+          new SignalModel<Record<string, unknown>>({
+            rows: [{ st: { s: "None" } }, { st: { s: "None" } }],
+          }),
+        ]) {
+          const seen: string[] = [];
+          const binding = model.bindProperty("/rows/0/st");
+          binding.initialize();
+          binding.attachChange(() => seen.push((binding.getValue() as { s: string }).s));
+          const rows = model.getProperty("/rows") as unknown[];
+          model.setProperty("/rows", [rows[1], rows[0]]);
+          await Promise.resolve();
+          model.setProperty("/rows/1/st/s", "Error");
+          await Promise.resolve();
+          // JSONModel's binding, which still holds the row that moved away, fires here
+          model.setProperty("/rows/0/st", { s: "Error" });
+          await Promise.resolve();
+          assert.strictEqual(seen.at(-1), "Error", "its own row");
+          // And the write of a control is compared with its own row
+          model.setProperty("/rows", [rows[0], rows[1]]);
+          await Promise.resolve();
+          model.setProperty("/rows/1/st/s", "Warning");
+          await Promise.resolve();
+          binding.setValue({ s: "Warning" });
+          assert.strictEqual(
+            model.getProperty("/rows/0/st/s"),
+            "Warning",
+            "a write of the binding",
+          );
+          model.destroy();
+        }
+      },
+    );
+
+    QUnit.test("a list on the rows of a row that moved follows its own path", async (assert) => {
+      for (const model of [
+        new JSONModel({
+          rows: [{ kids: [{ n: "a" }, { n: "c" }] }, { kids: [{ n: "a" }, { n: "c" }] }],
+        }),
+        new SignalModel<Record<string, unknown>>({
+          rows: [{ kids: [{ n: "a" }, { n: "c" }] }, { kids: [{ n: "a" }, { n: "c" }] }],
+        }),
+      ]) {
+        const list = model.bindList("/rows/0/kids", undefined, new Sorter("n"));
+        let events = 0;
+        list.attachChange(() => events++);
+        list.getContexts(0, 10);
+        const rows = model.getProperty("/rows") as unknown[];
+        model.setProperty("/rows", [rows[1], rows[0]]);
+        model.setProperty("/rows/1/kids/0/n", "z");
+        await Promise.resolve();
+        events = 0;
+        model.setProperty("/rows/0/kids", [{ n: "z" }, { n: "c" }]);
+        await Promise.resolve();
+        assert.strictEqual(events, 1, "told");
+        assert.deepEqual(
+          list.getContexts(0, 10).map((context) => context.getProperty("n") as string),
+          ["c", "z"],
+        );
+        model.destroy();
+      }
+    });
   },
 );

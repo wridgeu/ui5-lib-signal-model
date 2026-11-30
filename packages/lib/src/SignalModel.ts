@@ -145,18 +145,26 @@ function toQuery(parameters: Record<string, unknown> | unknown[]): string {
 }
 
 /**
- * The text of a response in the charset its Content-Type names, as XMLHttpRequest reads
- * it: Response.text() takes everything for UTF-8.
+ * The text of a response in the charset its byte order mark or its Content-Type names, as
+ * XMLHttpRequest reads it: Response.text() takes everything for UTF-8.
  */
 async function bodyText(response: Response): Promise<string> {
   const charset = /charset\s*=\s*"?([^;"\s]+)/i.exec(
     response.headers.get("Content-Type") ?? "",
   )?.[1];
-  if (!charset || /^utf-?8$/i.test(charset)) return response.text();
-  const bytes = await response.arrayBuffer();
+  const bytes = new Uint8Array(await response.arrayBuffer());
+  // A byte order mark goes before the header
+  const marked =
+    bytes[0] === 0xef && bytes[1] === 0xbb && bytes[2] === 0xbf
+      ? "utf-8"
+      : bytes[0] === 0xfe && bytes[1] === 0xff
+        ? "utf-16be"
+        : bytes[0] === 0xff && bytes[1] === 0xfe
+          ? "utf-16le"
+          : undefined;
   let decoder: TextDecoder;
   try {
-    decoder = new TextDecoder(charset);
+    decoder = new TextDecoder(marked ?? charset ?? "utf-8");
   } catch {
     // A label the browser does not know
     decoder = new TextDecoder();

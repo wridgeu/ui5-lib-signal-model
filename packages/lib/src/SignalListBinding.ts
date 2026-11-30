@@ -48,6 +48,19 @@ function asInternal(self: SignalListBinding): ListBindingInternal {
   return self as unknown as ListBindingInternal;
 }
 
+/** Whether two lists with equal content hold the same row objects. */
+function sameRows(
+  held: unknown[] | Record<string, unknown>,
+  rows: unknown[] | Record<string, unknown>,
+): boolean {
+  const a = held as Record<string, unknown>;
+  const b = rows as Record<string, unknown>;
+  for (const key in b) {
+    if (a[key] !== b[key] && typeof b[key] === "object") return false;
+  }
+  return true;
+}
+
 /**
  * List binding that subscribes to a signal for push-based change notification.
  * Reuses ClientListBinding's filter/sort/extended-change-detection.
@@ -279,8 +292,11 @@ export default class SignalListBinding extends ClientListBinding {
           this._merged = true;
         }
         internal._fireChange({ reason: ChangeReason.Change });
-      } else if (owed) {
-        internal._fireChange({ reason: ChangeReason.Change });
+      } else {
+        // Equal rows that are other objects: the ones the list holds may live on elsewhere
+        // in the data and change there. Its own copy stays what the list shows.
+        if (!this._ownRows && !sameRows(internal.oList, list)) this._copyRows();
+        if (owed) internal._fireChange({ reason: ChangeReason.Change });
       }
       return;
     }

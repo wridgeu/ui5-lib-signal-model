@@ -166,6 +166,11 @@ export default class SignalPropertyBinding extends ClientPropertyBinding {
         this._previousResolvedPath = currentResolvedPath;
       }
       self._fireChange({ reason: ChangeReason.Change });
+    } else if (self.oValue !== value && typeof value === "object" && value !== null) {
+      // Equal content in another object: no event, but that object is the one to hold.
+      // The one from before may live on elsewhere in the data (a row that moved) and
+      // change there, which nothing tells this binding.
+      this._keep(self, value);
     }
   }
 

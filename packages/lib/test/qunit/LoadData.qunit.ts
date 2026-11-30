@@ -760,7 +760,7 @@ QUnit.module("loadData", () => {
         status: 200,
         statusText: "OK",
         headers: new Headers(),
-        text: () => Promise.reject(new DOMException("Aborted", "AbortError")),
+        arrayBuffer: () => Promise.reject(new DOMException("Aborted", "AbortError")),
       } as Response);
     const model = new SignalModel<Record<string, unknown>>();
     let failure: { message?: string; statusCode?: number } = {};
@@ -1298,6 +1298,25 @@ QUnit.module("loadData", () => {
       globalThis.fetch = original;
     }
     assert.strictEqual(model.getProperty("/t"), "\u00e4");
+    model.destroy();
+  });
+
+  QUnit.test("a byte order mark names the charset of a response", async (assert) => {
+    const original = globalThis.fetch;
+    // {"t":1} as UTF-16LE with its mark, as Windows saves "Unicode"
+    const text = '{"t":1}';
+    const bytes = new Uint8Array(2 + text.length * 2);
+    bytes.set([0xff, 0xfe]);
+    for (let i = 0; i < text.length; i++) bytes[2 + i * 2] = text.charCodeAt(i);
+    globalThis.fetch = () =>
+      Promise.resolve(new Response(bytes, { headers: { "Content-Type": "application/json" } }));
+    const model = new SignalModel<Record<string, unknown>>({});
+    try {
+      await model.loadData("utf16.json");
+    } finally {
+      globalThis.fetch = original;
+    }
+    assert.strictEqual(model.getProperty("/t"), 1);
     model.destroy();
   });
 
