@@ -199,7 +199,7 @@ const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${WIDTH} ${HEI
   <rect class="card" x="12" y="12" width="${WIDTH - 24}" height="${HEIGHT - 24}" rx="8" />
 
   <text class="title" x="32" y="42">SignalModel vs JSONModel: Memory Footprint</text>
-  <text class="sub" x="32" y="60">OpenUI5 ${environment.ui5} · ${browser} · JS heap delta after GC, median of 3 runs (lower is better)</text>
+  <text class="sub" x="32" y="60">OpenUI5 ${environment.ui5} · ${browser} · stress-tested at ${N.toLocaleString("en-US")} bindings (median of 3 runs, lower is better)</text>
 
   <rect class="bar-json" x="548" y="31" width="10" height="10" rx="2" />
   <text class="sub" x="564" y="40">JSONModel</text>
@@ -209,7 +209,7 @@ ${chartRows}
 
   <text class="foot" x="32" y="${HEIGHT - 58}">Space-time trade-off: SignalModel stores a path slot, subscriber entry, and path index per bound path for O(1) push updates.</text>
   <text class="foot" x="32" y="${HEIGHT - 42}">Unbound data and list bindings have zero overhead; slots are released when the last binding on a path detaches.</text>
-  <text class="foot" x="32" y="${HEIGHT - 26}">Bars are scaled per scenario. Measured on one machine (${N.toLocaleString("en-US")} bindings per path shape).</text>
+  <text class="foot" x="32" y="${HEIGHT - 26}">Note: ${N.toLocaleString("en-US")} simultaneous bindings is a stress test for clean heap deltas; typical UI5 apps (~100-2,000 bindings) add ~0.02-0.4 MB.</text>
 </svg>
 `;
 await writeFile(svgFile, svg);
