@@ -12,9 +12,7 @@
 <p align="center">A reactive, signal-based UI5 model that replaces JSONModel as a drop-in. Uses the <a href="https://github.com/tc39/proposal-signals">TC39 Signals proposal</a> polyfill internally, replacing poll-based <code>checkUpdate()</code> with push-based, path-specific signal notifications.</p>
 
 > [!CAUTION]
-> This is an **experimental proof of concept** exploring reactive primitives in the UI5 ecosystem. Treat it as a technical exploration and learning exercise, not a production-ready library.
->
-> A minor version may be published to npm so that others can try it out and experiment. This does **not** indicate production readiness. The API surface may change without notice between releases.
+> This is an **experimental proof of concept** and not a production-ready library. Minor releases may be published to npm for testing, and the API surface can change without notice between releases.
 
 ## Quick start
 
@@ -118,12 +116,25 @@ A self-contained benchmark suite compares SignalModel vs JSONModel across 24 sce
 
 See the [benchmark documentation](packages/lib/test/benchmark/README.md) for all 24 scenarios, the methodology, and what is and is not measured. The numbers come from one desktop machine; the raw data is in [docs/benchmark-results.json](docs/benchmark-results.json).
 
+### Memory & trade-offs
+
+SignalModel's speedup is a classic **space-time trade-off**, similar to a database index. JSONModel keeps only a flat list of bindings, so writes scan every binding in O(N) time with minimal memory. SignalModel keeps a lightweight `PathSlot`, a subscriber entry, and an ancestor path index per bound path so writes reach only affected bindings in O(1) time.
+
+- **Unbound data and list bindings**: identical heap footprint to JSONModel (3.75 MB for 20,000 rows; ~80 B per list row).
+- **Bound property paths**: ~108 to 333 B extra per binding depending on path depth (~0.6 to 0.8 kB vs ~0.5 kB in JSONModel). A full `Signal.State` is only materialized lazily when `getSignal()` or `createComputed()` accesses that path, and slots are freed when the last binding on a path detaches.
+- **When to prefer JSONModel**: very small models (dozens of bindings) or read-only/write-once models where O(N) `checkUpdate` is already sub-millisecond and minimum RAM matters most.
+
+![SignalModel vs JSONModel Memory](docs/memory-results.svg)
+
+Raw memory measurements are in [docs/memory-results.json](docs/memory-results.json), with implementation details in [docs/architecture.md](docs/architecture.md#memory).
+
 ```bash
-npm run bench                                    # CLI -- headless
+npm run bench                                         # CLI, headless
 npm run bench -- --bindings 1000 --json results.json  # custom config
-npm run bench:stable                              # multi-run stability
-npm run bench:render                              # regenerate chart + table from docs/benchmark-results.json
-npm run bench:memory                              # heap per binding, both models (needs npm run start:lib)
+npm run bench:stable                                  # multi-run stability
+npm run bench:render                                  # regenerate speed chart + table from docs/benchmark-results.json
+npm run bench:memory                                  # heap per binding, both models (needs npm run start:lib)
+npm run bench:memory:render                           # regenerate memory chart from docs/memory-results.json
 ```
 
 ### Commits
@@ -138,7 +149,7 @@ Issues and pull requests are always welcome. If you spot a bug or want to propos
 
 Large parts of this project were _vibe coded_. I built it with heavy AI assistance while recovering from wrist surgery, one hand and speech-to-text only. If you find rough edges, that is probably why.
 
-The goal was deliberately modest: treat it as a pure experiment to see whether the underlying state mechanism of a JSON model can be swapped to a signal-based variant while remaining a drop-in replacement. No breaking changes, no new API surface, no deviation from how UI5 models and property bindings already work — just swap the engine underneath and see what happens. It is a proof of concept, nothing more.
+The goal was deliberately modest: treat it as a pure experiment to see whether the underlying state mechanism of a JSON model can be swapped to a signal-based variant while remaining a drop-in replacement. No breaking changes, no new API surface, no deviation from how UI5 models and property bindings already work: just swap the engine underneath and see what happens. It is a proof of concept, nothing more.
 
 ## License
 

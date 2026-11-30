@@ -77,8 +77,8 @@ export default class SignalPropertyBinding extends ClientPropertyBinding {
     }
 
     this._shown = undefined;
-    // The check covers what is queued for the binding. Left in place, it would be a second
-    // event for an object, and a step back to a signal that lags an asynchronous write.
+    // The check covers what is queued for the binding. Left in place, it would fire a
+    // second event for an object value.
     const queued = cancelFlush(this) || this._owed;
     this._owed = false;
     const value = self._getValue();
@@ -178,8 +178,7 @@ export default class SignalPropertyBinding extends ClientPropertyBinding {
   }
 
   /**
-   * Takes the update that was queued for the binding. The value is that of the signal: an
-   * asynchronous write the model has not told of yet is not in it, as in JSONModel.
+   * Delivers a queued update for the binding from its subscribed signal.
    */
   private _hear(): void {
     if (this._subscribedPath) {

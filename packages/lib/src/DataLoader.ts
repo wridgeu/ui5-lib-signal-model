@@ -299,7 +299,7 @@ export default class DataLoader<T extends object> {
     }
 
     // Combine the model's internal abort signal with any user-provided signal.
-    // AbortSignal.any() fires when either signal aborts -- on destroy() or caller abort.
+    // AbortSignal.any() fires when either signal aborts (on destroy() or caller abort).
     // oxlint-disable-next-line typescript/no-non-null-assertion -- initialized in constructor
     const abortSignals = [this._abortController!.signal, abortSignal].filter(
       Boolean,

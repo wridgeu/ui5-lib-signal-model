@@ -53,8 +53,8 @@ class PathState extends Signal.State<unknown> {
 
 /**
  * Lightweight value slot for a bound path. Materializes a real TC39 `Signal.State` (`PathState`)
- * lazily only when `getSignal()` is called or a computed depends on the path — plain UI5 bindings
- * pay zero `signal-polyfill` node overhead.
+ * lazily only when `getSignal()` is called or a computed depends on the path, so plain UI5
+ * bindings pay zero `signal-polyfill` node overhead.
  */
 export class PathSlot implements SignalLike {
   value: unknown;
@@ -518,6 +518,7 @@ export default class SignalRegistry {
    * @param path - Property path for the computed signal.
    * @param deps - Paths of the dependency signals.
    * @param fn - Derivation function called with the dependency values.
+   * @param read - Optional value resolver used when reading dependencies or notifying replacements.
    * @returns The newly created computed signal.
    * @since 0.1.0
    */
@@ -563,6 +564,7 @@ export default class SignalRegistry {
    * Removes a computed signal at `path`.
    *
    * @param path - Property path of the computed signal to remove.
+   * @param read - Optional value resolver used to re-seed state signals for dependent computeds.
    * @returns `true` if a computed signal existed and was removed, `false` otherwise.
    * @since 0.1.0
    */

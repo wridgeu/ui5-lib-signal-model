@@ -241,7 +241,7 @@ model.refresh(); // both models: every binding checks
 
 ## `loadData` uses `fetch`
 
-JSONModel loads with `jQuery.ajax`. SignalModel loads asynchronously with `fetch` and synchronously (`loadData(url, params, false)`) with `XMLHttpRequest`. The parameters, events, error objects and log entries are the same, with one exception: for an asynchronous request that cannot be built (an invalid URL, header name or method) the `statusText` is `"error"`, where JSONModel has the text of the exception. One more: a URL with credentials in it (`http://user:password@host/`) is refused by `fetch`, so the load fails where JSONModel's succeeds. What differs is what can intercept an asynchronous request:
+JSONModel loads with `jQuery.ajax`. SignalModel loads asynchronously with `fetch` and synchronously (`loadData(url, params, false)`) with `XMLHttpRequest`. The parameters, events, error objects and log entries are the same, with three small exceptions: for an asynchronous request that cannot be built (an invalid URL, header name or method) the `statusText` is `"error"`, where JSONModel has the text of the exception; if `parameters` cannot be serialized (for example a `BigInt` or circular object), an asynchronous `loadData` rejects the returned promise instead of throwing synchronously (synchronous `loadData` still throws); and a URL with credentials in it (`http://user:password@host/`) is refused by `fetch`, so the load fails where JSONModel's succeeds. What differs is what can intercept an asynchronous request:
 
 - `sap.ui.core.util.MockServer` and sinon's fake `XMLHttpRequest` do not see it. They do see a synchronous load.
 - The `X-Requested-With: XMLHttpRequest` header is not sent, and `Accept` is `application/json` unless you pass your own.
@@ -275,7 +275,7 @@ An asynchronous `setProperty`, which is what a control writes with, tells the bi
 
 ## Not an instance of JSONModel
 
-SignalModel extends `sap.ui.model.ClientModel`, the base class of JSONModel, and its bindings extend the client bindings — keeping `JSONModel` and `jQuery.ajax` out of the module graph. `isA("sap.ui.model.json.JSONModel")` (and `isA` for `JSONPropertyBinding`, `JSONListBinding`, `JSONTreeBinding`) returns `true`, so SAPUI5 `SmartField`, Support Assistant rules, and UI5 `isA()` guards recognize SignalModel as a JSONModel drop-in. Only a strict JavaScript `model instanceof JSONModel` check returns `false`; prefer `model.isA("sap.ui.model.json.JSONModel")` or `sap.ui.model.ClientModel`.
+SignalModel extends `sap.ui.model.ClientModel`, the base class of JSONModel, and its bindings extend the client bindings, keeping `JSONModel` and `jQuery.ajax` out of the module graph. `isA("sap.ui.model.json.JSONModel")` (and `isA` for `JSONPropertyBinding`, `JSONListBinding`, `JSONTreeBinding`) returns `true`, so SAPUI5 `SmartField`, Support Assistant rules, and UI5 `isA()` guards recognize SignalModel as a JSONModel drop-in. Only a strict JavaScript `model instanceof JSONModel` check returns `false`; prefer `model.isA("sap.ui.model.json.JSONModel")` or `sap.ui.model.ClientModel`.
 
 ## Subclasses
 

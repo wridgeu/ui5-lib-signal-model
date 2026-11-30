@@ -5,11 +5,11 @@ Self-contained benchmark comparing SignalModel and JSONModel across all binding 
 ## Quick Start
 
 ```bash
-npm run start:bench                                        # browser -- opens benchmark page
-npm run bench                                              # CLI -- headless, streams to terminal
+npm run start:bench                                        # browser: opens benchmark page
+npm run bench                                              # CLI: headless, streams to terminal
 npm run bench -- --bindings 1000 --iterations 500 --rounds 10
 npm run bench -- --bindings 2000 --json results.json       # save results as JSON
-npm run bench:stable                                       # CLI -- several runs, ratios with confidence intervals
+npm run bench:stable                                       # CLI: several runs, ratios with confidence intervals
 npm run bench:render                                       # regenerate the published chart and table
 ```
 
@@ -39,7 +39,7 @@ npm run bench:stable -- --runs 4 --json stability.json     # save merged results
 | `--bindings N`   | `2000`  | Number of UI5 property bindings                     |
 | `--iterations N` | `500`   | Calls per operation in scenarios 1-2                |
 | `--rounds N`     | `20`    | Measured rounds per run                             |
-| `--json <file>`  | --      | Save merged results as JSON                         |
+| `--json <file>`  | none    | Save merged results as JSON                         |
 
 **How runs are combined:**
 
@@ -62,9 +62,9 @@ npm run bench:stable -- --runs 4 --json stability.json     # save merged results
 | `--bindings N`   | `500`   | Number of UI5 property bindings                                     |
 | `--iterations N` | `500`   | Calls per operation in scenarios 1-2                                |
 | `--rounds N`     | `20`    | Measured rounds (alternating A-B); N rounds = N/2 samples per model |
-| `--json <file>`  | --      | Save results as JSON                                                |
+| `--json <file>`  | none    | Save results as JSON                                                |
 
-The CLI reuses the same benchmark page and WDIO infrastructure as the QUnit tests -- no additional dependencies. The benchmark HTML page accepts URL parameters (`?n=&iterations=&rounds=&autorun`) and exposes a `window.__bench` global that the WDIO spec polls for streaming results.
+The CLI reuses the same benchmark page and WDIO infrastructure as the QUnit tests with no additional dependencies. The benchmark HTML page accepts URL parameters (`?n=&iterations=&rounds=&autorun`) and exposes a `window.__bench` global that the WDIO spec polls for streaming results.
 
 JSON output format:
 
@@ -265,7 +265,7 @@ In the other scenarios with a large ratio JSONModel is already at or below ~2 ms
 
 **The `bAsyncUpdate` path:**
 
-JSONModel's `setProperty` accepts a `bAsyncUpdate` parameter that batches `checkUpdate` calls into a single `setTimeout` pass, collapsing O(N²) to O(N). This is the mitigation the UI5 team recommends. SignalModel tracks dirty paths and syncs them in a single `setTimeout` as well. Both timings include that `setTimeout(0)` hop.
+JSONModel's `setProperty` accepts a `bAsyncUpdate` parameter that batches `checkUpdate` calls into a single `setTimeout` pass, collapsing O(N²) to O(N). This is the mitigation the UI5 team recommends. SignalModel updates `oData` and signals synchronously and defers binding notifications via `FlushQueue`'s `setTimeout(0)` queue. Both timings include that `setTimeout(0)` hop.
 
 - Updating all 2,000 bindings this way: 17.1 ms vs 17.0 ms, 1.01x faster (1.00x-1.02x).
 - Replacing all 2,000 row objects this way: 20.4 ms vs 20.1 ms, no clear difference (0.98x-1.04x). Read both as equal to within a few percent; which of the two comes out marginally faster changes from run to run.
@@ -310,7 +310,7 @@ Browser layout and paint, the `setTimeout(0)` before UI5's render pass, model an
 4. **In-place merge.** `setData(partial, true)` uses an O(k) in-place recursive merge instead of O(n) `deepExtend` clone. For large datasets with small merge payloads the cost no longer depends on the data size (~18 ms vs ~30 µs at 20k items).
 
 > [!NOTE]
-> **Native Signals outlook.** SignalModel currently uses [signal-polyfill](https://github.com/proposal-signals/signal-polyfill), a JavaScript implementation of the [TC39 Signals proposal](https://github.com/tc39/proposal-signals). When signals ship natively in browsers, the polyfill can be swapped for the native implementation with zero API changes. Native signals will be implemented in C++ by the browser engine, eliminating the JavaScript overhead of the polyfill's reactive graph traversal, watcher notification, and dependency tracking. The architectural advantages (O(1) notification, in-place merge) will remain, and the constant factors should improve across all signal-dependent scenarios.
+> **Native Signals.** SignalModel currently uses [signal-polyfill](https://github.com/proposal-signals/signal-polyfill) for `getSignal()` and `createComputed()` (plain UI5 bindings use lightweight `PathSlot`s and only materialize a `Signal.State` on demand). When native browser Signals ship, the polyfill can be swapped out without changing the public API.
 
 ## Background
 
