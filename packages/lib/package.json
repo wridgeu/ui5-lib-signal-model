@@ -1,6 +1,6 @@
 {
   "name": "ui5-lib-signal-model",
-  "version": "0.1.2",
+  "version": "0.2.0",
   "license": "MIT",
   "main": "dist/resources/ui5/model/signal/library.js",
   "types": "dist/index.d.ts",
