@@ -824,7 +824,12 @@ export default class SignalModel<T extends object = Record<string, unknown>> ext
         // checks its rows, a binding on one of the objects compares; told of a change, it
         // would take away what a user is typing into its field.
         const kept =
-          had && Object.is(before, stored) && (typeof stored !== "object" || stored === null);
+          had &&
+          (typeof stored !== "object" || stored === null
+            ? Object.is(before, stored)
+            : before instanceof Date &&
+              stored instanceof Date &&
+              Object.is(before.getTime(), stored.getTime()));
         this._invalidateParentSignals(resolvedPath, kept);
         // Also for primitives: a binding may point below one (e.g. "/name/length")
         this.registry.invalidateChildren(resolvedPath, this._readPath);

@@ -192,22 +192,23 @@ export default class SignalRegistry {
     if (signal) this.write(path, signal, resolver(path), true, force, above);
   }
 
-  /** As tell(), for the paths below `path`. */
+  /**
+   * As tell(), for the list and tree bindings below `path`: their array can have got a row
+   * and be the same array. A binding on a value is told when the value has changed.
+   */
   tellBelow(path: string): void {
     for (const below of path === "/" ? this.signals.keys() : (this.descendants.get(path) ?? [])) {
-      this.tell(below);
+      this.tell(below, true);
     }
   }
 
   /** Queues the update of the bindings on `path`, which check themselves: no new value. */
-  tell(path: string): void {
+  tell(path: string, rowsOnly = false): void {
     const signal = this.signals.get(path);
     const current = this.subscribers.get(path);
     if (!signal || !current) return;
-    if (current instanceof Set) {
-      for (const binding of current) scheduleFlush(binding, signal);
-    } else {
-      scheduleFlush(current, signal);
+    for (const binding of current instanceof Set ? current : [current]) {
+      if (!rowsOnly || binding._ofRows) scheduleFlush(binding, signal);
     }
   }
 

@@ -2307,5 +2307,21 @@ QUnit.module(
         model.destroy();
       },
     );
+
+    QUnit.test("an equal Date written below an object is no change for it", async (assert) => {
+      const model = new SignalModel<Record<string, unknown>>({ o: { d: new Date(5000) } });
+      let events = 0;
+      const binding = model.bindProperty("/o");
+      binding.initialize();
+      binding.attachChange(() => events++);
+      model.setProperty("/o/d", new Date(5000));
+      model.setProperty("/o/d", model.getProperty("/o/d"));
+      await Promise.resolve();
+      assert.strictEqual(events, 0, "equal");
+      model.setProperty("/o/d", new Date(6000));
+      await Promise.resolve();
+      assert.strictEqual(events, 1, "another time");
+      model.destroy();
+    });
   },
 );
