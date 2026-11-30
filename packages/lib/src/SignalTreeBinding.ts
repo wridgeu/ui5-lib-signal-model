@@ -4,7 +4,7 @@ import type Context from "sap/ui/model/Context";
 import deepEqual from "sap/base/util/deepEqual";
 import { Signal } from "signal-polyfill";
 import type SignalModel from "./SignalModel";
-import { scheduleFlush, cancelFlush, teardownWatcher } from "./FlushQueue";
+import { scheduleFlush, cancelFlush, flushNow, teardownWatcher } from "./FlushQueue";
 
 // Runtime properties/methods not exposed by @openui5/types.
 // getResolvedPath, isRelative are on the public API and don't need casting.
@@ -36,8 +36,12 @@ function asInternal(self: SignalTreeBinding): TreeBindingInternal {
 export default class SignalTreeBinding extends ClientTreeBinding {
   declare oModel: SignalModel;
   watcher: Signal.subtle.Watcher | null = null;
-  private _resubscribeCb: (() => void) | null = null;
+  /** Flush delivery order assigned in addBinding(). @internal */
+  _order = 0;
   private _subscribedPath: string | null = null;
+
+  /** The adapter methods of a tree control, see the end of this file. */
+  _adapted?: Record<string, unknown>;
 
   /**
    * @param forceUpdate - Whether to force a change event regardless of data comparison.
@@ -60,30 +64,56 @@ export default class SignalTreeBinding extends ClientTreeBinding {
     }
   }
 
+  /**
+   * Checks the binding against the data, as in JSONModel. The data may have changed without
+   * the model, so the signals at the binding's path and below it are brought in line first;
+   * otherwise a later write of the value they still hold would be no change.
+   *
+   * @param forceUpdate - Whether to fire a change event regardless of value comparison.
+   */
+  override refresh(forceUpdate?: boolean): void {
+    // As JSONModel: a suspended binding does nothing unless forced
+    if (this.isSuspended() && !forceUpdate) return;
+    if (this._subscribedPath) {
+      this.oModel._syncSignals(this._subscribedPath);
+      // The check below covers this binding: a queued update would be a second event
+      cancelFlush(this);
+      this.watcher?.watch();
+    }
+    super.refresh(forceUpdate);
+  }
+
+  /** Whether the model holds the binding: it has a change handler. @internal */
+  _held = false;
+  /** The model's count of writes when the binding last heard of them. @internal */
+  _seenWrites = 0;
+
   /** @since 0.1.0 */
   subscribe(): void {
     this.unsubscribe();
+    if (!this._held) return;
 
     const resolvedPath = this.getResolvedPath();
     if (!resolvedPath) return;
 
-    const signal = this.oModel.getSignal(resolvedPath);
+    const signal = this.oModel._getSignal(resolvedPath);
 
-    this.watcher = new Signal.subtle.Watcher(() => {
-      scheduleFlush(this, signal);
-    });
-    this.watcher.watch(signal);
+    // The model tells the bindings on a state signal itself; only a computed needs a watcher
+    if (!(signal instanceof Signal.State)) {
+      this.watcher = new Signal.subtle.Watcher(() => {
+        scheduleFlush(this, signal);
+      });
+      this.watcher.watch(signal);
+    }
 
     this._subscribedPath = resolvedPath;
-    this._resubscribeCb = () => this.subscribe();
-    this.oModel._onPathResubscribe(resolvedPath, this._resubscribeCb);
+    this.oModel._subscribe(resolvedPath, this);
   }
 
   /** @since 0.1.0 */
   unsubscribe(): void {
-    if (this._resubscribeCb && this._subscribedPath) {
-      this.oModel._offPathResubscribe(this._subscribedPath, this._resubscribeCb);
-      this._resubscribeCb = null;
+    if (this._subscribedPath) {
+      this.oModel._unsubscribe(this._subscribedPath, this);
       this._subscribedPath = null;
     }
     cancelFlush(this);
@@ -95,11 +125,16 @@ export default class SignalTreeBinding extends ClientTreeBinding {
    * @since 0.1.0
    */
   override initialize(): this {
-    if (!this.watcher) {
+    if (!this._subscribedPath) {
       this.subscribe();
     }
-    // Fire initial change so controls (e.g. sap.m.Tree) populate their aggregation
-    asInternal(this)._fireChange({ reason: ChangeReason.Change });
+    // The forced check of Binding.initialize, which fires the initial change so controls
+    // (e.g. sap.m.Tree) populate their aggregation; not while suspended. An update queued
+    // for the binding would be a second event.
+    if (!this.isSuspended()) {
+      cancelFlush(this);
+      this.checkUpdate(true);
+    }
     return this;
   }
 
@@ -116,6 +151,10 @@ export default class SignalTreeBinding extends ClientTreeBinding {
         const treeData = this.oModel._getObject(internal.sPath, internal.oContext);
         internal.oTreeData = internal.cloneData(treeData);
         this.subscribe();
+        // The filters hold for the data of the new context. JSONModel's tree applies them
+        // only at the next write and shows nothing until then.
+        internal.applyFilter();
+        internal._mLengthsCache = {};
         internal._fireChange({ reason: ChangeReason.Context });
       }
     }
@@ -126,4 +165,43 @@ export default class SignalTreeBinding extends ClientTreeBinding {
     this.unsubscribe();
     super.destroy();
   }
+
+  /** See listWaits() in FlushQueue. @internal */
+  readonly _ofRows = true;
+
+  /** As in SignalListBinding: the writes from before are told first. */
+
+  override filter(...args: Parameters<ClientTreeBinding["filter"]>): this {
+    flushNow(this.oModel);
+    return super.filter(...args);
+  }
+
+  override sort(...args: Parameters<ClientTreeBinding["sort"]>): this {
+    flushNow(this.oModel);
+    return super.sort(...args);
+  }
+}
+
+// A tree control mixes an adapter into the binding by assigning its methods to the instance.
+// Those that open or close nodes fire their event at once, like filter(): the writes from
+// before are told first, while the rows still are where they were written for. The setters
+// are on the class, so a binding without a control pays nothing for them.
+for (const name of ["expand", "collapse", "expandToLevel", "collapseToLevel"]) {
+  Object.defineProperty(SignalTreeBinding.prototype, name, {
+    configurable: true,
+    get(this: SignalTreeBinding) {
+      return this._adapted?.[name];
+    },
+    set(this: SignalTreeBinding, adapter: unknown) {
+      // An object of its own: extend() of a subclass sets its methods on the prototype
+      if (!Object.hasOwn(this, "_adapted")) this._adapted = { ...this._adapted };
+      (this._adapted as Record<string, unknown>)[name] =
+        typeof adapter === "function"
+          ? function (this: SignalTreeBinding, ...args: unknown[]) {
+              flushNow(this.oModel);
+              return adapter.apply(this, args);
+            }
+          : adapter;
+    },
+  });
 }

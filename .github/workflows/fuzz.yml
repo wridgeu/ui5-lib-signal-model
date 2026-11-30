@@ -1,0 +1,37 @@
+name: Fuzz
+# The deep run of the parity fuzz: once when a pull request is opened, with seeds of its
+# own, and by hand. It is a workflow of its own and not a required check, so that a rare
+# shape it finds does not hold up a pull request; CI runs 8 seeds with every push.
+on:
+  pull_request:
+    types: [opened]
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      from:
+        description: First seed
+        default: "1"
+      count:
+        description: Number of seeds
+        default: "800"
+
+permissions:
+  contents: read
+
+jobs:
+  fuzz:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      # A pull request gets the 800 seeds after those of the one before it
+      - run: FUZZ_FROM="${FROM:-$((PR * 800 + 1))}" npm run fuzz
+        env:
+          FROM: ${{ inputs.from }}
+          PR: ${{ github.event.pull_request.number }}
+          FUZZ_COUNT: ${{ inputs.count }}

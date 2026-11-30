@@ -4,7 +4,7 @@ import type Context from "sap/ui/model/Context";
 import deepEqual from "sap/base/util/deepEqual";
 import { Signal } from "signal-polyfill";
 import type SignalModel from "./SignalModel";
-import { scheduleFlush, cancelFlush, teardownWatcher } from "./FlushQueue";
+import { scheduleFlush, cancelFlush, deliverOne, isQueued, teardownWatcher } from "./FlushQueue";
 
 // Runtime properties/methods not exposed by @openui5/types.
 // setValue and initialize are @ui5-protected on PropertyBinding and don't need casting.
@@ -28,6 +28,10 @@ function asInternal(self: SignalPropertyBinding): ClientPropertyBindingInternal 
   return self as unknown as ClientPropertyBindingInternal;
 }
 
+function timeOf(value: unknown): number | undefined {
+  return value instanceof Date ? value.getTime() : undefined;
+}
+
 /**
  * Property binding that subscribes to a signal for push-based change notification.
  *
@@ -37,10 +41,29 @@ function asInternal(self: SignalPropertyBinding): ClientPropertyBindingInternal 
 export default class SignalPropertyBinding extends ClientPropertyBinding {
   declare oModel: SignalModel;
   watcher: Signal.subtle.Watcher | null = null;
-  private _resubscribeCb: (() => void) | null = null;
+  /** Flush delivery order assigned in addBinding(). @internal */
+  _order = 0;
   private _subscribedPath: string | null = null;
   private _previousResolvedPath: string | undefined = undefined;
   private _isDirectSignal = false;
+  /**
+   * A refresh of the binding or the model found an update queued for the binding: see
+   * checkUpdate().
+   *
+   * @internal
+   */
+  _owed = false;
+  /**
+   * Set by the registry: something below the object the binding is on was written, or the
+   * same object was set again at its path. No comparison can see that.
+   *
+   * @internal
+   */
+  _sameAgain = false;
+  /** The time of the Date the binding shows: the Date itself can be changed in place */
+  private _time = timeOf(asInternal(this).oValue);
+  /** The object written by setValue, while the model still has to tell of that write */
+  private _shown: unknown = undefined;
 
   /**
    * @param forceUpdate - Whether to force a change event regardless of value comparison.
@@ -52,8 +75,15 @@ export default class SignalPropertyBinding extends ClientPropertyBinding {
       return;
     }
 
+    this._shown = undefined;
+    // The check covers what is queued for the binding. Left in place, it would be a second
+    // event for an object, and a step back to a signal that lags an asynchronous write.
+    const queued = cancelFlush(this) || this._owed;
+    this._owed = false;
     const value = self._getValue();
-    this._applyUpdate(self, value, forceUpdate);
+    // Without a write that a signal has reported, the values are compared as in JSONModel
+    const written = this._writtenBelow(value) && queued;
+    this._applyUpdate(self, value, forceUpdate || written || !this._same(self, value));
   }
 
   /**
@@ -68,30 +98,109 @@ export default class SignalPropertyBinding extends ClientPropertyBinding {
       return;
     }
 
+    // Whatever the binding hears, what it showed before is no longer the news
+    this._shown = undefined;
     const value = this._isDirectSignal ? signalValue : self._getValue();
-    this._applyUpdate(self, value, false);
+    const changed =
+      this._writtenBelow(value) ||
+      (typeof value === "object" && value !== null
+        ? !this._same(self, value)
+        : !Object.is(self.oValue, value));
+    this._applyUpdate(self, value, changed);
+  }
+
+  /**
+   * Asked once when the model tells of an asynchronous write: whether this binding shows
+   * that object already. Only that one notification is skipped, a write below the object
+   * is told as ever.
+   *
+   * @internal
+   */
+  _showsAlready(value: unknown): boolean {
+    const shown = this._shown;
+    this._shown = undefined;
+    return typeof value === "object" && value !== null && value === shown;
+  }
+
+  /**
+   * An object stays the same object when something below it is written: the registry
+   * says so, and the binding has news then. So has one on a computed, whose inputs have
+   * changed when it is told. Anything else is compared, as in JSONModel: equal data that
+   * arrives again does not take away what a user is typing into a field on it.
+   */
+  private _writtenBelow(value: unknown): boolean {
+    const below = this._sameAgain;
+    this._sameAgain = false;
+    return (
+      typeof value === "object" &&
+      value !== null &&
+      ((below && !(value instanceof Date)) || this.watcher !== null)
+    );
+  }
+
+  /** The comparison of JSONModel, and for a Date the time the binding showed */
+  private _same(self: ClientPropertyBindingInternal, value: unknown): boolean {
+    return value instanceof Date && self.oValue instanceof Date && this._time !== undefined
+      ? // Also the time it has now: it may have been changed in place since
+        Object.is(value.getTime(), this._time) && Object.is(value.getTime(), self.oValue.getTime())
+      : deepEqual(self.oValue, value);
+  }
+
+  private _keep(self: ClientPropertyBindingInternal, value: unknown): void {
+    self.oValue = value;
+    this._time = timeOf(value);
   }
 
   private _applyUpdate(
     self: ClientPropertyBindingInternal,
     value: unknown,
-    forceUpdate?: boolean,
+    hasChanged: boolean,
   ): void {
-    const hasChanged =
-      typeof value === "object" && value !== null ? true : !Object.is(self.oValue, value);
     const isRelative = this.isRelative();
     const currentResolvedPath = isRelative ? this.getResolvedPath() : undefined;
     const pathChanged = isRelative && this._previousResolvedPath !== currentResolvedPath;
 
-    if (hasChanged || pathChanged || forceUpdate) {
-      self.oValue = value;
+    if (hasChanged || pathChanged) {
+      this._keep(self, value);
       self.getDataState().setValue(self.oValue);
       self.checkDataState();
       if (isRelative) {
         this._previousResolvedPath = currentResolvedPath;
       }
       self._fireChange({ reason: ChangeReason.Change });
+    } else if (self.oValue !== value && typeof value === "object" && value !== null) {
+      // Equal content in another object: no event, but that object is the one to hold.
+      // The one from before may live on elsewhere in the data (a row that moved) and
+      // change there, which nothing tells this binding.
+      this._keep(self, value);
     }
+  }
+
+  /**
+   * Takes the update that was queued for the binding. The value is that of the signal: an
+   * asynchronous write the model has not told of yet is not in it, as in JSONModel.
+   */
+  private _hear(): void {
+    if (this._subscribedPath) {
+      let value: unknown;
+      try {
+        value = this.oModel._getSignal(this._subscribedPath).get();
+      } catch {
+        // A computed that fails
+        return;
+      }
+      if (this._isDirectSignal) {
+        this._checkUpdateFromSignal(value);
+        return;
+      }
+    }
+    this.checkUpdate();
+  }
+
+  /** As in JSONModel, a write from before is told before the binding is suspended. */
+  override suspend(): void {
+    if (cancelFlush(this)) deliverOne(() => this._hear());
+    super.suspend();
   }
 
   /**
@@ -103,10 +212,19 @@ export default class SignalPropertyBinding extends ClientPropertyBinding {
     if (self.bSuspended) {
       return;
     }
+    // A write the binding has not heard of yet is told first, as JSONModel has done by
+    // now: the value is compared with what the binding shows
+    if (cancelFlush(this)) deliverOne(() => this._hear());
 
-    if (!deepEqual(self.oValue, value)) {
+    if (!this._same(self, value)) {
       if (this.oModel.setProperty(self.sPath, value, self.oContext, true)) {
-        self.oValue = value;
+        this._keep(self, value);
+        // An update queued by a change handler of the check above is of a write that this
+        // one replaces
+        cancelFlush(this);
+        this._sameAgain = false;
+        // The model tells of this write later: no event for the binding that made it
+        this._shown = value;
         self.getDataState().setValue(self.oValue);
         this.oModel.firePropertyChange({
           reason: ChangeReason.Binding,
@@ -114,13 +232,49 @@ export default class SignalPropertyBinding extends ClientPropertyBinding {
           context: self.oContext,
           value,
         });
+        // The model can hold something else than was written, e.g. the length of an array
+        if (!Object.is(self._getValue(), value)) {
+          // A propertyChange handler wrote to the path: the check covers that write. Before
+          // the check, whose change handlers may write again.
+          cancelFlush(this);
+          this.checkUpdate();
+          // What it shows now is what the model will tell of
+          this._shown = self.oValue;
+        }
       }
     }
   }
 
+  /**
+   * Checks the binding against the data, as in JSONModel. The data may have changed without
+   * the model, so the signals at the binding's path and below it are brought in line first;
+   * otherwise a later write of the value they still hold would be no change.
+   *
+   * @param forceUpdate - Whether to fire a change event regardless of value comparison.
+   */
+  override refresh(forceUpdate?: boolean): void {
+    // As JSONModel: a suspended binding does nothing unless forced
+    if (this.isSuspended() && !forceUpdate) return;
+    if (this._subscribedPath) {
+      // A write that is still to be told counts in the check below; what the signals find
+      // changed in the data does not, as the check compares that
+      this._owed = isQueued(this);
+      this.oModel._syncSignals(this._subscribedPath);
+      cancelFlush(this);
+      this.watcher?.watch();
+    }
+    super.refresh(forceUpdate);
+  }
+
+  /** Whether the model holds the binding: it has a change handler. @internal */
+  _held = false;
+  /** The model's count of writes when the binding last heard of them. @internal */
+  _seenWrites = 0;
+
   /** @since 0.1.0 */
   subscribe(): void {
     this.unsubscribe();
+    if (!this._held) return;
 
     const resolvedPath = this.getResolvedPath();
     if (this.isRelative()) {
@@ -128,31 +282,36 @@ export default class SignalPropertyBinding extends ClientPropertyBinding {
     }
     if (!resolvedPath) return;
 
-    const signal = this.oModel.getSignal(resolvedPath);
+    const signal = this.oModel._getSignal(resolvedPath);
     const self = asInternal(this);
     const propName = self.sPath.substring(self.sPath.lastIndexOf("/") + 1);
     this._isDirectSignal =
-      propName !== "__name__" && this.oModel._getExactSignal(resolvedPath) === signal;
+      propName !== "__name__" &&
+      this.oModel._plainReads() &&
+      this.oModel._getExactSignal(resolvedPath) === signal;
 
-    this.watcher = new Signal.subtle.Watcher(() => {
-      scheduleFlush(this, signal);
-    });
-    this.watcher.watch(signal);
+    // The model tells the bindings on a state signal itself; only a computed needs a watcher
+    if (!(signal instanceof Signal.State)) {
+      this.watcher = new Signal.subtle.Watcher(() => {
+        scheduleFlush(this, signal);
+      });
+      this.watcher.watch(signal);
+    }
 
     this._subscribedPath = resolvedPath;
-    this._resubscribeCb = () => this.subscribe();
-    this.oModel._onPathResubscribe(resolvedPath, this._resubscribeCb);
+    this.oModel._subscribe(resolvedPath, this);
   }
 
   /** @since 0.1.0 */
   unsubscribe(): void {
-    if (this._resubscribeCb && this._subscribedPath) {
-      this.oModel._offPathResubscribe(this._subscribedPath, this._resubscribeCb);
-      this._resubscribeCb = null;
+    if (this._subscribedPath) {
+      this.oModel._unsubscribe(this._subscribedPath, this);
       this._subscribedPath = null;
     }
     this._isDirectSignal = false;
+    this._shown = undefined;
     cancelFlush(this);
+    this._sameAgain = false;
     this.watcher = teardownWatcher(this.watcher);
   }
 
@@ -161,10 +320,15 @@ export default class SignalPropertyBinding extends ClientPropertyBinding {
    * @since 0.1.0
    */
   override initialize(): this {
-    if (!this.watcher) {
+    if (!this._subscribedPath) {
       this.subscribe();
     }
-    this.checkUpdate(true);
+    // Not while suspended, as Binding.initialize. This is the check: an update queued for
+    // the binding would be a second event.
+    if (!asInternal(this).bSuspended) {
+      cancelFlush(this);
+      this.checkUpdate(true);
+    }
     return this;
   }
 
@@ -184,12 +348,15 @@ export default class SignalPropertyBinding extends ClientPropertyBinding {
       }
       const oldResolved = this.getResolvedPath();
       self.oContext = context;
-      if (this.isRelative()) {
-        this.checkUpdate();
-      }
       const newResolved = this.getResolvedPath();
+      // Before the check: a change handler may write to the new path
       if (oldResolved !== newResolved) {
         this.subscribe();
+        // The check still has to see that the path changed
+        this._previousResolvedPath = oldResolved;
+      }
+      if (this.isRelative()) {
+        this.checkUpdate();
       }
     }
   }
