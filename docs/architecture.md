@@ -130,7 +130,7 @@ flowchart LR
 SignalModel replaces this with an **in-place recursive merge** (`_mergeInPlace`) that:
 
 1. Walks only the merge payload keys (not the entire data tree)
-2. Compares old vs new values inline (`Object.is`)
+2. Compares old vs new values inline (`Object.is`, and two Dates by their time)
 3. Overwrites changed values directly in `this.oData`
 4. Fires signals only for subtrees that actually changed, invalidating ancestors once at the merge root
 5. Clones incoming plain-object/array values with `deepExtend` to prevent external mutation

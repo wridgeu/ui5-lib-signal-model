@@ -2099,5 +2099,63 @@ QUnit.module(
         model.destroy();
       },
     );
+
+    QUnit.test("a Date changed in place and set again is a change", async (assert) => {
+      const model = new SignalModel<Record<string, unknown>>({ d: new Date(1000) });
+      let events = 0;
+      const binding = model.bindProperty("/d");
+      binding.initialize();
+      binding.attachChange(() => events++);
+      const date = model.getProperty("/d") as Date;
+      model.setProperty("/d", date);
+      await Promise.resolve();
+      assert.strictEqual(events, 0, "the same Date, unchanged");
+      date.setTime(2000);
+      model.setProperty("/d", date);
+      await Promise.resolve();
+      assert.strictEqual(events, 1, "changed in place");
+      model.setProperty("/d", new Date(2000));
+      await Promise.resolve();
+      assert.strictEqual(events, 1, "an equal one");
+      model.destroy();
+    });
+
+    QUnit.test(
+      "a binding without a handler during a write below its object hears of it later",
+      async (assert) => {
+        const model = new SignalModel<Record<string, unknown>>({ w: { k: 1 } });
+        let events = 0;
+        const handler = (): void => void events++;
+        const binding = model.bindProperty("/w");
+        binding.initialize();
+        binding.attachChange(handler);
+        binding.detachChange(handler);
+        model.setProperty("/w/k", 2);
+        await Promise.resolve();
+        binding.attachChange(handler);
+        await Promise.resolve();
+        assert.strictEqual(events, 1);
+        model.destroy();
+      },
+    );
+
+    QUnit.test(
+      "a write of a binding leaves no mark that makes equal data a change",
+      async (assert) => {
+        const model = new SignalModel<Record<string, unknown>>({ w: { k: 1 } });
+        let events = 0;
+        const binding = model.bindProperty("/");
+        binding.initialize();
+        binding.attachChange(() => events++);
+        model.setProperty("/w/k", 2, undefined, true);
+        binding.setValue({ w: { k: 3 } });
+        await new Promise((resolve) => setTimeout(resolve, 0));
+        events = 0;
+        model.setData({ w: { k: 3 } });
+        await Promise.resolve();
+        assert.strictEqual(events, 0);
+        model.destroy();
+      },
+    );
   },
 );

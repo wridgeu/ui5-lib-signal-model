@@ -20,8 +20,9 @@ export const config = {
   ],
   reporters: ["spec"],
   baseUrl: process.env["TEST_BASE_URL"] || "http://localhost:8080",
-  waitforTimeout: 50000,
+  // The suite takes about 45 s on a quiet machine
+  waitforTimeout: 120000,
   mochaOpts: {
-    timeout: 60000,
+    timeout: 150000,
   },
 };

@@ -173,9 +173,11 @@ What stays as described on this page: an error of a formatter or change handler,
 
 A binding on an object or array fires a change event whenever something below it is written through the model, and when the same object or array is set again at its path (`rows.push(row); model.setProperty("/rows", rows)`). JSONModel fires only when a deep comparison finds a difference, and its binding holds the same object as the model, so it finds none there.
 
-Everything else is compared, as in JSONModel. Another object or array with equal content is no change, and neither is the same object that a write above it brings along again (the rows of an array that gets one more row), nor a `Date` with the same time. A field on an array or a `Date`, like the selected keys of a `sap.m.MultiComboBox` or a date field, therefore keeps what the user is typing when equal data arrives again. A formatter or expression that reads from a bound object (`{= Object.keys(${/obj}).length }`) therefore shows the new content with SignalModel and can keep the old text with JSONModel.
+A formatter or expression that reads from a bound object (`{= Object.keys(${/obj}).length }`) therefore shows the new content with SignalModel and can keep the old text with JSONModel.
 
-This is the one difference that is an improvement for most code: what is shown is never stale. Matching JSONModel would mean keeping a deep copy of every bound object and comparing it on every write below, to end up with fewer and sometimes missing updates. What can surprise is a change handler on an object binding that runs more often. A binding on a computed that returns an object, an array or a `Date` fires each time the inputs of the computed change.
+Everything else is compared, as in JSONModel. Another object or array with equal content is no change, and neither is the same object that a write above it brings along again (the rows when their array is set, the data in `setData`), nor a `Date` with the same time. A field on an array or a `Date`, like the selected keys of a `sap.m.MultiComboBox` or a date field, therefore keeps what the user is typing when equal data arrives again. A `Date` is compared with the time it had when the binding last showed it, so one that is changed in place and set again is a change; JSONModel misses that.
+
+This is the one difference that is an improvement for most code: what is written through the model is shown. Matching JSONModel would mean keeping a deep copy of every bound object and comparing it on every write below, to end up with fewer and sometimes missing updates. What can surprise is a change handler on an object binding that runs more often. A binding on a computed that returns an object, an array or a `Date` fires each time the inputs of the computed change.
 
 One case is as in JSONModel: an asynchronous write (the write of a control) followed by `model.refresh()` in the same task gives the object binding no event, because the refresh takes the place of the update the write would have sent.
 
@@ -212,7 +214,7 @@ list.getBinding("items").refresh(true); // fires a change event also when no row
 
 ## Data changed without the model needs `refresh()`
 
-JSONModel checks every binding of the model on every write. A change made directly to `getData()` is therefore picked up by the next `setProperty` or `setData` anywhere in the model, without a `refresh()`. SignalModel tells only the bindings of the written path, the paths above it and the paths below it; that is where its speed comes from. A direct change stays unseen until `refresh()`, or until a write that covers its path.
+JSONModel checks every binding of the model on every write. A change made directly to `getData()` is therefore picked up by the next `setProperty` or `setData` anywhere in the model, without a `refresh()`. SignalModel tells only the bindings of the written path, the paths above it and the paths below it; that is where its speed comes from. A direct change stays unseen until `refresh()`, or until a write that covers its path. Such a write tells the bindings on values below it and on the object or array it sets. A binding on an object further down that was changed directly and comes along as the same object (a formatter on a row, after `rows[2].name = "x"; model.setProperty("/rows", rows)`) is not told, as in JSONModel: write the field through the model, or call `refresh()`.
 
 ```js
 model.getData().items.push(newItem); // direct change

@@ -91,6 +91,7 @@ type Held = FlushableBinding & {
   _seenWrites: number;
   _seenMerges?: number;
   _missedMerge?(): void;
+  _sameAgain?: boolean;
   _subscribedPath: string | null;
   subscribe(): void;
   unsubscribe(): void;
@@ -1080,6 +1081,8 @@ export default class SignalModel<T extends object = Record<string, unknown>> ext
     if (held._seenWrites !== this._writes && held._subscribedPath) {
       // A merge changes rows in place, where the comparison of a list cannot see it
       if (held._seenMerges !== this._merges) held._missedMerge?.();
+      // The write may have been below an object the binding is on
+      held._sameAgain = true;
       scheduleFlush(held, this._getSignal(held._subscribedPath));
     }
   }

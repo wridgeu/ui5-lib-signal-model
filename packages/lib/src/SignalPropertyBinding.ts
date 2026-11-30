@@ -54,6 +54,8 @@ export default class SignalPropertyBinding extends ClientPropertyBinding {
    * @internal
    */
   _sameAgain = false;
+  /** The time of the Date the binding shows: the Date itself can be changed in place */
+  private _time: number | undefined = undefined;
   /** The object written by setValue, while the model still has to tell of that write */
   private _shown: unknown = undefined;
 
@@ -75,7 +77,7 @@ export default class SignalPropertyBinding extends ClientPropertyBinding {
     const value = self._getValue();
     // Without a write that a signal has reported, the values are compared as in JSONModel
     const written = this._writtenBelow(value) && queued;
-    this._applyUpdate(self, value, forceUpdate || written || !deepEqual(value, self.oValue));
+    this._applyUpdate(self, value, forceUpdate || written || !this._same(self, value));
   }
 
   /**
@@ -96,7 +98,7 @@ export default class SignalPropertyBinding extends ClientPropertyBinding {
     const changed =
       this._writtenBelow(value) ||
       (typeof value === "object" && value !== null
-        ? !deepEqual(self.oValue, value)
+        ? !this._same(self, value)
         : !Object.is(self.oValue, value));
     this._applyUpdate(self, value, changed);
   }
@@ -126,6 +128,18 @@ export default class SignalPropertyBinding extends ClientPropertyBinding {
     return typeof value === "object" && value !== null && (below || this.watcher !== null);
   }
 
+  /** The comparison of JSONModel, and for a Date the time the binding showed */
+  private _same(self: ClientPropertyBindingInternal, value: unknown): boolean {
+    return value instanceof Date && self.oValue instanceof Date && this._time !== undefined
+      ? value.getTime() === this._time
+      : deepEqual(self.oValue, value);
+  }
+
+  private _keep(self: ClientPropertyBindingInternal, value: unknown): void {
+    self.oValue = value;
+    this._time = value instanceof Date ? value.getTime() : undefined;
+  }
+
   private _applyUpdate(
     self: ClientPropertyBindingInternal,
     value: unknown,
@@ -136,7 +150,7 @@ export default class SignalPropertyBinding extends ClientPropertyBinding {
     const pathChanged = isRelative && this._previousResolvedPath !== currentResolvedPath;
 
     if (hasChanged || pathChanged) {
-      self.oValue = value;
+      this._keep(self, value);
       self.getDataState().setValue(self.oValue);
       self.checkDataState();
       if (isRelative) {
@@ -186,12 +200,13 @@ export default class SignalPropertyBinding extends ClientPropertyBinding {
     // now: the value is compared with what the binding shows
     if (cancelFlush(this)) this._hear();
 
-    if (!deepEqual(self.oValue, value)) {
+    if (!this._same(self, value)) {
       if (this.oModel.setProperty(self.sPath, value, self.oContext, true)) {
-        self.oValue = value;
+        this._keep(self, value);
         // An update queued by a change handler of the check above is of a write that this
         // one replaces
         cancelFlush(this);
+        this._sameAgain = false;
         // The model tells of this write later: no event for the binding that made it
         this._shown = value;
         self.getDataState().setValue(self.oValue);
@@ -280,6 +295,7 @@ export default class SignalPropertyBinding extends ClientPropertyBinding {
     this._isDirectSignal = false;
     this._shown = undefined;
     cancelFlush(this);
+    this._sameAgain = false;
     this.watcher = teardownWatcher(this.watcher);
   }
 
