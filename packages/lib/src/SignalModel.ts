@@ -1817,12 +1817,16 @@ export default class SignalModel<T extends object = Record<string, unknown>> ext
         // A list binding compares values: another instance with the same content is no change
         let rowChanged: boolean | undefined;
         // Dropped at the end of the merge: see the finally of its callers
-        for (const [below, bindings] of (this._mergeLists ??= this._listsByPath())) {
-          if (childPath.startsWith(below) && (rowChanged ??= !deepEqual(oldValue, newValue))) {
+        const lists = (this._mergeLists ??= this._listsByPath());
+        // The paths above the value, not every list of the model: a table with a Select in
+        // each row has thousands
+        for (let at = 0; at !== -1 && lists.size > 0; at = childPath.indexOf("/", at + 1)) {
+          const below = childPath.substring(0, at + 1);
+          const bindings = lists.get(below);
+          if (bindings && (rowChanged ??= !deepEqual(oldValue, newValue))) {
             for (const binding of bindings) binding._onRowChange();
-            // Once per merge is enough, and a merge of many values would ask every list
-            // binding of the model for each of them
-            this._mergeLists.delete(below);
+            // Once per merge is enough
+            lists.delete(below);
           }
         }
         // Clone incoming arrays and plain objects to prevent external mutation, with the

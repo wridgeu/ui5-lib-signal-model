@@ -2247,5 +2247,33 @@ QUnit.module(
       assert.strictEqual(events, 0);
       model.destroy();
     });
+
+    QUnit.test("a write of a binding is not lost after its Date was changed in place", (assert) => {
+      const date = new Date(1000);
+      const model = new SignalModel<Record<string, unknown>>({ d: date });
+      const binding = model.bindProperty("/d");
+      binding.initialize();
+      date.setTime(2000);
+      binding.setValue(new Date(1000));
+      assert.strictEqual((model.getProperty("/d") as Date).getTime(), 1000);
+      model.destroy();
+    });
+
+    QUnit.test("a merge tells the list of a changed row among many lists", (assert) => {
+      const rows = (n: number): unknown[] =>
+        Array.from({ length: 50 }, (_, i) => ({ n: i + n, options: [{ k: i + n }] }));
+      const model = new SignalModel<Record<string, unknown>>({ rows: rows(0) });
+      const told: string[] = [];
+      for (const path of ["/rows", "/rows/7/options", "/rows/8/options"]) {
+        const list = model.bindList(path);
+        list.attachChange(() => told.push(path));
+        list.getContexts(0, 100);
+      }
+      const next = rows(0) as { options: { k: number }[] }[];
+      next[7]!.options[0]!.k = -1;
+      model.setData({ rows: next }, true);
+      assert.deepEqual(told.toSorted(), ["/rows", "/rows/7/options"]);
+      model.destroy();
+    });
   },
 );
