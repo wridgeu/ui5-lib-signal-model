@@ -31,7 +31,7 @@ Parity is promised and tested for data as JSON has it: plain objects, arrays, st
 - **Keys that hold `undefined`:** which of them a merge keeps and which it drops.
 - **What `deepExtend` does besides merging.** JSONModel merges with it into a copy, which also turns class instances into plain objects, copies dates and drops what it cannot copy. SignalModel merges in place and does none of that.
 - **Paths with a doubled slash**, beyond what [A context path with an empty segment](#a-context-path-with-an-empty-segment) describes.
-- **Change handlers that write more than 500 levels deep** with `syncUpdates`, see [`syncUpdates`](#syncupdates-bindings-update-inside-the-write).
+- **Change handlers that write more than 500 levels deep**, with `syncUpdates` or in writes that reach a list, see [`syncUpdates`](#syncupdates-bindings-update-inside-the-write).
 
 An application that relies on one of these should test that case with SignalModel.
 
@@ -80,7 +80,7 @@ The setter of a control is affected too: see [A control setter right after a mod
 
 ### Lists are told with every write
 
-A write that reaches a list or tree binding is told before it returns, with everything that was queued until then, as JSONModel tells every write. It reaches such a binding when it is made at the binding's path, above it or below it, so a write to a field of a row counts. A write that reaches none, like a field of a form, is collected as described above.
+A write that reaches a list or tree binding is told before it returns, with everything that was queued until then, as JSONModel tells every write. It reaches such a binding when it is made at the binding's path, above it or below it, so a write to a field of a row counts, and when it changes what a computed returns that the binding is on. Only bindings with a change handler count, which every bound aggregation of a control has; a relative binding without its context is on no path. A write that reaches none, like a field of a form, is collected as described above, and is told with the next write that reaches one. Change handlers that such a write runs are followed inside it, with the limit of 500 levels that [`syncUpdates`](#syncupdates-bindings-update-inside-the-write) has.
 
 The reason is what a list does when it is told: it moves its items to other rows. An item has to hear of each write with the row it has at that moment. A `sap.m.List` keeps its selection by that, and a `sap.m.Select` in a row its entry. Telling a list and its rows once for several writes gives other results than JSONModel's, whichever of them is told first.
 
@@ -90,11 +90,11 @@ A list with extended change detection compares the keys of its rows, as in JSONM
 
 A relative tree binding with filters applies them when its context changes. JSONModel's applies them at the next write to the model and shows no nodes until then.
 
-`loadData` is an exception to the microtask: the bindings are updated before `requestCompleted` fires, as with JSONModel. A synchronous `loadData` that a change handler calls is not: its bindings follow when that handler has returned.
+`loadData` is an exception to the microtask: the bindings are updated before `requestCompleted` fires, as with JSONModel. A synchronous `loadData` that a change handler calls is not, unless the model has a list or tree binding: its bindings follow when that handler has returned.
 
 For the same reason an error in a formatter, sorter or filter does not come out of `setProperty`. JSONModel throws it there and skips the remaining bindings; SignalModel logs it and continues with the other bindings.
 
-**What to do.** Read from the model, not from the control, in code that runs right after a write, or wait a microtask. Rendering is asynchronous in both models, so a test that waits for the render pass needs no change; one that renders synchronously right after a write does. A binding answers like its control: `getValue()`, and `getLength()`, `getContexts()` and the other reads of a list or tree binding, return the state from before the write until the microtask. `filter()` and `sort()` of a list or tree binding, `refresh()` of a list binding, and `expand()`, `collapse()`, `collapseAll()` and `expandToLevel()` of a tree fire their event at once, so they tell the writes from before first. A `try`/`catch` around `setProperty` does not see a formatter's error: catch inside the formatter, sorter or filter, where the error belongs to one binding, and return a fallback value there.
+**What to do.** Read from the model, not from the control, in code that runs right after a write, or wait a microtask. Rendering is asynchronous in both models, so a test that waits for the render pass needs no change; one that renders synchronously right after a write does. A binding answers like its control: `getValue()` returns the state from before the write until the binding is told, which is the microtask, or the next write that reaches a list. `filter()` and `sort()` of a list or tree binding, `refresh()` of a list binding, and `expand()`, `collapse()`, `collapseAll()` and `expandToLevel()` of a tree fire their event at once, so they tell the writes from before first. A `try`/`catch` around `setProperty` does not see a formatter's error: catch inside the formatter, sorter or filter, where the error belongs to one binding, and return a fallback value there.
 
 ### A change handler that writes
 
@@ -129,28 +129,17 @@ input.setValue("Bob"); // no change for the input, so nothing is written
 // With JSONModel both end with "Bob".
 ```
 
-This holds for every bound property of a control: `CheckBox.setSelected`, `Select.setSelectedKey`, a cell of a table. A value other than the one the control still shows is written in both models, and so is any value set a microtask after the write.
-
-A setter that needs what the write has brought is the other case. Rows are told inside the write (see [Lists are told with every write](#lists-are-told-with-every-write)), but a control may build its items later, in a timer or with the rendering. Until then a call that refers to the new ones finds nothing: `table.setSelectedIndex(0)` on a table that was empty, `list.selectAll()`, `select.setSelectedKey` with a key of the new items, `iconTabBar.setSelectedKey`. The control drops the call, applies it to the rows it had, or takes it back when the rows arrive; a `sap.m.IconTabBar` keeps the key without writing it to the model.
+This holds for every bound property of a control outside of a list: `CheckBox.setSelected`, `Select.setSelectedKey`. A cell of a table or a field of a list item is told inside the write, so its setter writes as with JSONModel. A value other than the one the control still shows is written in both models, and so is any value set a microtask after the write.
 
 **Why.** The control returns before it asks its binding, so the model cannot step in. With JSONModel the input shows "Server" when `setValue` runs, because `setProperty` has updated it.
 
 **What to do.** Write the value to the model: `model.setProperty("/name", "Bob")` is the last write in both models. Where the code has to go through the control, wait for the bindings first (`await Promise.resolve()`), or create the model with `syncUpdates`.
 
-The same holds where the control acts by itself between two model writes of one task. A `sap.ui.table.Table` with a bound `selectedIndex` clears its selection when the number of its rows changes and writes `-1`:
-
-```js
-model.setProperty("/rows", newRows);
-model.setProperty("/selected", 1); // the model still holds 1: nothing is written
-// A microtask later the table gets its rows, clears the selection and writes -1.
-// With JSONModel the table has cleared it inside the first write, and the second sets 1.
-```
-
-Write the selection a microtask after the rows, or create the model with `syncUpdates`.
+A setter that needs the rows a write has brought (`list.selectAll()`, `table.setSelectedIndex(0)`, `select.setSelectedKey` with a key of the new items) finds them, as with JSONModel: rows are told inside the write.
 
 A control that is removed from its parent in the task of a write does not hear of it while it is detached. A view or dialog that is destroyed in the task of a write takes its controls along before they have heard of it: a table that would have cleared its bound selection inside the write no longer does, and the old index stays in the model. Destroy the view a microtask later, or reset such values in the code that destroys it.
 
-Other controls and handlers that act between two writes of JSONModel are in the same position: a `sap.m.MultiComboBox` whose items and selected keys are written one after the other (also in two models), an `sap.m.Input` whose text and `selectedKey` are, a change handler that resets a flag the second write sets (the handler runs after both writes here and its reset wins), a `sap.m.List` whose `updateFinished` handler unbinds a detail area (it runs after the controls of that area have rendered, so a `sap.m.Select` there can write its first key into the row that moved under it).
+Other controls and handlers that act between two writes of JSONModel are in the same position: a `sap.m.MultiComboBox` whose selected keys are written before the items they belong to (also in two models), an `sap.m.Input` whose text and `selectedKey` are, a change handler that resets a flag the second write sets (the handler runs after both writes here and its reset wins), a `sap.m.List` whose `updateFinished` handler unbinds a detail area (it runs after the controls of that area have rendered, so a `sap.m.Select` there can write its first key into the row that moved under it).
 
 A change handler that writes while the bindings of a view are created is in the same position: a control that is set up right after it (a `MultiComboBox` receiving its items) has not heard of that write yet and can write its own value over it.
 

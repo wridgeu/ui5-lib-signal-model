@@ -1841,27 +1841,29 @@ QUnit.module(
       model.destroy();
     });
 
-    QUnit.test("a field outside of a list is not told ahead of that list", async (assert) => {
-      const model = new SignalModel<Record<string, unknown>>({ form: { e: 1 }, b: 1, rows: [] });
-      const told: string[] = [];
-      const list = model.bindList("/rows");
-      list.attachChange(() => told.push("list"));
-      list.initialize();
-      const other = model.bindProperty("/b");
-      other.attachChange(() => told.push("b"));
-      other.initialize();
-      // Relative with a context, as the binding of a row is, but not below the list
-      const field = model.bindProperty("e", model.createBindingContext("/form"));
-      field.attachChange(() => told.push("field"));
-      field.initialize();
-      told.length = 0;
-      model.setProperty("/form/e", 2);
-      model.setProperty("/b", 2);
-      model.setProperty("/rows", [{}]);
-      await Promise.resolve();
-      assert.deepEqual(told, ["list", "b", "field"], "in the order of their first handler");
-      model.destroy();
-    });
+    QUnit.test(
+      "a write to a list tells what was queued before it, in the order of the handlers",
+      (assert) => {
+        const model = new SignalModel<Record<string, unknown>>({ form: { e: 1 }, b: 1, rows: [] });
+        const told: string[] = [];
+        const list = model.bindList("/rows");
+        list.attachChange(() => told.push("list"));
+        list.initialize();
+        const other = model.bindProperty("/b");
+        other.attachChange(() => told.push("b"));
+        other.initialize();
+        // Relative with a context, as the binding of a row is, but not below the list
+        const field = model.bindProperty("e", model.createBindingContext("/form"));
+        field.attachChange(() => told.push("field"));
+        field.initialize();
+        told.length = 0;
+        model.setProperty("/form/e", 2);
+        model.setProperty("/b", 2);
+        model.setProperty("/rows", [{}]);
+        assert.deepEqual(told, ["list", "b", "field"], "inside the write to the rows");
+        model.destroy();
+      },
+    );
 
     QUnit.test(
       "a write that reaches a list is told before it returns, others are collected",

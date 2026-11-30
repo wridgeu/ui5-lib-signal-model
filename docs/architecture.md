@@ -49,7 +49,7 @@ sequenceDiagram
   Queue->>UI: _checkUpdateFromSignal(val) -> single DOM update
 ```
 
-- **One microtask per synchronous block**, regardless of how many bindings or binding types are notified.
+- **One microtask per synchronous block**, regardless of how many bindings are notified, for writes that reach no list or tree binding.
 - **JSONModel's order within a flush.** The bindings of a flush are told in the order in which they got their first change handler, which is the order JSONModel checks them in. Controls rely on it (see [the differences](jsonmodel-differences.md#bindings-update-in-a-microtask)).
 - **Inside the write for lists.** A write that queues a list or tree binding flushes when it ends (`listWaits()` in `FlushQueue.ts`), like every write of a model with `syncUpdates`. A list moves its items to other rows when it is told, and an item has to hear of each write with the row it has then; no order of telling the list and its rows once for several writes gives JSONModel's results.
 - **Inside the write with `syncUpdates`.** A model created with that option flushes at the end of every write, also when the write is made by a change handler during a flush: the bindings of that model are told, those that wait in the running flush included, as JSONModel's write checks all bindings of its model. Beyond 500 levels a write returns, and its updates follow as the handlers above it return.

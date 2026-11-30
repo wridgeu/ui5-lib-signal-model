@@ -54,13 +54,6 @@ let nested = 0;
 const waiting = new Set<unknown>();
 
 /**
- * Enqueue a binding for batched update in the next microtask.
- *
- * @param binding - The binding to schedule for update.
- * @param signal - The signal that triggered the change.
- * @since 0.1.0
- */
-/**
  * Whether a write of the model has queued a list or tree binding. The model then tells
  * that write before it returns, as JSONModel tells every write. A list moves its items
  * to other rows when it is told, and an item has to hear of each write with the row it
@@ -72,6 +65,13 @@ export function listWaits(model: unknown): boolean {
   return waiting.delete(model);
 }
 
+/**
+ * Enqueue a binding for batched update in the next microtask.
+ *
+ * @param binding - The binding to schedule for update.
+ * @param signal - The signal that triggered the change.
+ * @since 0.1.0
+ */
 export function scheduleFlush(
   binding: FlushableBinding,
   signal: Signal.State<unknown> | Signal.Computed<unknown>,

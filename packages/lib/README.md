@@ -316,7 +316,7 @@ All other APIs (`setData`, `getData`, `getProperty`, `bindProperty`, `bindList`,
 
 By default the bindings update in a microtask, once for all writes until then. A write that reaches a list or tree binding is the exception: it updates the bindings before it returns (see [the differences](../../docs/jsonmodel-differences.md#lists-are-told-with-every-write)). In the task of a write a control therefore still shows the old value. Code that sets that old value on the control right after the write (`model.setProperty("/name", "Server"); input.setValue("Bob")` on an input that shows "Bob") writes nothing, because for the control nothing changes; with JSONModel "Bob" is written.
 
-Change handlers that write are the other case: the handlers of what a handler writes run when it has returned, not in the middle of it as with JSONModel, so handlers that depend on each other's order can end with other data.
+Change handlers that write are the other case: the handlers of what a handler writes run when it has returned, not in the middle of it as with JSONModel, so handlers that depend on each other's order can end with other data. Writes that reach a list are followed inside the write in both.
 
 Write to the model instead of the control where you can, and write dependent values in one handler. Where you cannot, or when you move an application with many such handlers, `syncUpdates` makes every write update the bindings before it returns, as JSONModel does:
 
@@ -331,7 +331,7 @@ The price is that writes are no longer collected: each one updates the bindings 
 The same operations run against both models in a randomized test, and UI5's own tests of the JSON model run against SignalModel. Eleven differences remain on purpose:
 
 - **A merge works on the data in place.** The data after `setData(data, true)` or `mergeProperty` equals JSONModel's, but the existing objects are changed instead of rebuilt: `getData()` stays the same object. Data you changed directly needs `refresh()` before a merge drops its `undefined` keys.
-- **Bindings update in a microtask**, not inside `setProperty`. A control shows the new value one microtask later, a control setter called before that with the value the control still shows writes nothing (the `syncUpdates` option is for such code), and an error in a formatter is logged instead of thrown out of `setProperty`.
+- **Bindings update in a microtask**, not inside `setProperty`, unless the write reaches a list or tree binding. A control outside of a list shows the new value one microtask later, a control setter called before that with the value the control still shows writes nothing (the `syncUpdates` option is for such code), and an error in a formatter is logged instead of thrown out of `setProperty`.
 - **A binding on an object or array fires for every write below it.** A formatter that reads from the object always shows current content; JSONModel can keep the old text.
 - **A list binding keyed by the row object** does not fire after a merge that changed nothing. JSONModel's does, because its merge replaces every row object.
 - **Data changed directly in `getData()` needs `refresh()`.** JSONModel checks all bindings on every write and so finds such a change with the next write anywhere; SignalModel tells only the bindings at, above and below the written path.
