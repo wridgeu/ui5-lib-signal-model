@@ -1158,7 +1158,7 @@ QUnit.module("ComputedSignals", () => {
       model.createComputed("/o/g", ["/a"], (a) => a);
     }
     // oxlint-disable-next-line typescript/no-explicit-any -- private state of the registry
-    const below = (model as any)._registry.descendants.get("/o") as string[];
+    const below = (model as any)._registry.below("/o") as string[];
     assert.deepEqual(below, ["/o/b", "/o/g"], "listed once, however often it was replaced");
     model.destroy();
   });

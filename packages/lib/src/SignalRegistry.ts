@@ -1,5 +1,10 @@
 import { Signal } from "signal-polyfill";
-import { scheduleDeferredFlush, scheduleFlush, type FlushableBinding } from "./FlushQueue";
+import {
+  scheduleDeferredFlush,
+  scheduleFlush,
+  type FlushableBinding,
+  type SignalLike,
+} from "./FlushQueue";
 
 type ValueResolver = (path: string) => unknown;
 
@@ -22,6 +27,8 @@ function signalEquals(_a: unknown, _b: unknown): boolean {
   return Object.is(_a, _b);
 }
 
+const SIGNAL_OPTIONS = { equals: signalEquals };
+
 /**
  * A state signal of the model. set() writes through the model, so that the data, the
  * bindings and the computeds stay in line; the registry itself sets it with apply().
@@ -32,7 +39,7 @@ class PathState extends Signal.State<unknown> {
     private readonly path: string,
     private readonly writeThrough: (path: string, value: unknown) => void,
   ) {
-    super(value, { equals: signalEquals });
+    super(value, SIGNAL_OPTIONS);
   }
 
   override set(value: unknown): void {
@@ -44,16 +51,35 @@ class PathState extends Signal.State<unknown> {
   }
 }
 
+/**
+ * Lightweight value slot for a bound path. Materializes a real TC39 `Signal.State` (`PathState`)
+ * lazily only when `getSignal()` is called or a computed depends on the path — plain UI5 bindings
+ * pay zero `signal-polyfill` node overhead.
+ */
+export class PathSlot implements SignalLike {
+  value: unknown;
+  signal: PathState | null = null;
+
+  constructor(value: unknown) {
+    this.value = value;
+  }
+
+  get(): unknown {
+    return this.signal ? this.signal.get() : this.value;
+  }
+}
+
 /** See SignalRegistry.signalReplaced() */
 const REPLACED = {};
 
 /**
- * Manages signal state and computed signals for path-based subscriptions.
+ * Manages signal state and computed signals for path-based subscriptions with lazy
+ * `Signal.State` materialization and an ancestor->descendants path index.
  *
  * @since 0.1.0
  */
 export default class SignalRegistry {
-  private readonly signals = new Map<string, PathState>();
+  private readonly signals = new Map<string, PathSlot>();
   private readonly computeds = new Map<string, Signal.Computed<unknown>>();
   /** How many computeds have a path of each length */
   private readonly computedLengths = new Map<number, number>();
@@ -66,31 +92,31 @@ export default class SignalRegistry {
    */
   private readonly replaced = new Map<string, Signal.State<number>>();
   /**
-   * Paths of the state signals below each path, filled as signals are created. Lets a
-   * write reach its child signals directly instead of scanning the whole registry.
+   * Paths of the state slots below each path, filled as slots are created. Lets a
+   * write reach its child slots directly instead of scanning the whole registry.
    */
   private readonly descendants = new Map<string, string[]>();
   /**
    * State signals that stay without a binding: someone outside holds them (getSignal) or a
-   * computed reads them. Any other state signal goes with its last binding.
+   * computed reads them. Any other state slot goes with its last binding.
    */
   private readonly pinned = new Map<string, number>();
-  /** Paths of dropped state signals that the index still lists, until the next sweep. */
+  /** Paths of dropped state slots that the index still lists, until the next sweep. */
   private readonly dropped = new Set<string>();
   /**
-   * Depth of the shallowest state signal ("/" is 0, "/a" is 1, "/a/b" is 2). A write at
-   * this depth or above has no signal among its ancestors, so the ancestor walk is skipped.
+   * Depth of the shallowest state slot ("/" is 0, "/a" is 1, "/a/b" is 2). A write at
+   * this depth or above has no slot among its ancestors, so the ancestor walk is skipped.
    */
   minDepth = Infinity;
-  /** Signals per depth: keeps minDepth exact when the shallowest signal goes */
+  /** Slots per depth: keeps minDepth exact when the shallowest slot goes */
   private depths: number[] = [];
 
   /** @param writeThrough - What `set()` on a state signal does: a write through the model. */
   constructor(private readonly writeThrough: (path: string, value: unknown) => void = () => {}) {}
 
   /**
-   * The bindings subscribed to each path. A binding on a state signal has no watcher of its
-   * own: the registry writes every state signal, so it tells the bindings itself.
+   * The bindings subscribed to each path. A binding on a state slot has no watcher of its
+   * own: the registry writes every state slot, so it tells the bindings itself.
    */
   readonly subscribers = new Map<string, Subscriber | Set<Subscriber>>();
 
@@ -111,10 +137,7 @@ export default class SignalRegistry {
     }
   }
 
-  private schedule(
-    binding: FlushableBinding,
-    signal: Signal.State<unknown> | Signal.Computed<unknown>,
-  ): void {
+  private schedule(binding: FlushableBinding, signal: SignalLike): void {
     if (this.deferring) {
       scheduleDeferredFlush(binding, signal);
     } else {
@@ -204,21 +227,18 @@ export default class SignalRegistry {
     if (!this.subscribers.has(path) && !this.pinned.has(path)) this.drop(path);
   }
 
-  /** Removes the state signal of `path`. Its index entries go with a later sweep. */
+  /** Removes the state slot of `path`. Its index entries go with a later sweep. */
   private drop(path: string): void {
     // The last binding has left a path whose computed was removed: a path like any other
     if (!this.replaced.has(path)) this.released.delete(path);
     if (!this.signals.delete(path)) return;
-    // Otherwise one binding near the root, long gone, costs every write its walk upwards
     let depth = path === "/" ? 0 : 1;
     for (let idx = path.indexOf("/", 1); idx !== -1; idx = path.indexOf("/", idx + 1)) depth++;
     if (--this.depths[depth] === 0 && depth === this.minDepth) {
       const next = this.depths.findIndex((count) => count > 0);
       this.minDepth = next === -1 ? Infinity : next;
     }
-    // Only a path below another one is in the index
     if (depth > 1) this.dropped.add(path);
-    // Amortised: a sweep visits every index entry, so only once half of them are stale
     if (this.dropped.size <= this.signals.size + 64) return;
     for (const [ancestor, below] of this.descendants) {
       const kept = below.filter((entry) => !this.dropped.has(entry));
@@ -231,18 +251,19 @@ export default class SignalRegistry {
     this.dropped.clear();
   }
 
-  /** Sets a state signal and, with `notify`, queues the update of the bindings on its path. */
+  /** Sets a state slot (and materialized signal, if any) and queues subscriber bindings. */
   private write(
     path: string,
-    signal: PathState,
+    slot: PathSlot,
     value: unknown,
     notify = true,
     force = false,
     above = false,
   ): void {
-    const old = signal.get();
+    const old = slot.value;
     const changed = notify && (force || !signalEquals(old, value));
-    signal.apply(value);
+    slot.value = value;
+    if (slot.signal) slot.signal.apply(value);
     if (!changed) return;
     const current = this.subscribers.get(path);
     if (!current) return;
@@ -260,23 +281,23 @@ export default class SignalRegistry {
     if (current instanceof Set) {
       for (const binding of current) {
         if (below) binding._sameAgain = true;
-        if (!(force && binding._showsAlready?.(value))) this.schedule(binding, signal);
+        if (!(force && binding._showsAlready?.(value))) this.schedule(binding, slot);
       }
     } else {
       if (below) current._sameAgain = true;
-      if (!(force && current._showsAlready?.(value))) this.schedule(current, signal);
+      if (!(force && current._showsAlready?.(value))) this.schedule(current, slot);
     }
   }
 
   /**
-   * Sets the state signal of `path`, if there is one, to the value the resolver returns.
-   * With `force` its bindings are told also when the signal already holds that value: a
+   * Sets the state slot of `path`, if there is one, to the value the resolver returns.
+   * With `force` its bindings are told also when the slot already holds that value: a
    * binding may show another one. With `above` the write was above the path, or changed
    * nothing: see write().
    */
   refresh(path: string, resolver: ValueResolver, force = false, above = false): void {
-    const signal = this.signals.get(path);
-    if (signal) this.write(path, signal, resolver(path), true, force, above);
+    const slot = this.signals.get(path);
+    if (slot) this.write(path, slot, resolver(path), true, force, above);
   }
 
   /**
@@ -291,11 +312,11 @@ export default class SignalRegistry {
 
   /** Queues the update of the bindings on `path`, which check themselves: no new value. */
   tell(path: string, rowsOnly = false): void {
-    const signal = this.signals.get(path);
+    const slot = this.signals.get(path);
     const current = this.subscribers.get(path);
-    if (!signal || !current) return;
+    if (!slot || !current) return;
     for (const binding of current instanceof Set ? current : [current]) {
-      if (!rowsOnly || binding._ofRows) scheduleFlush(binding, signal);
+      if (!rowsOnly || binding._ofRows) scheduleFlush(binding, slot);
     }
   }
 
@@ -325,12 +346,12 @@ export default class SignalRegistry {
     if (!this.signals.has(path) && !this.subscribers.has(path)) this.released.delete(path);
   }
 
-  /** Drops the state signal of `path` if nothing holds it: no pin and no binding. */
+  /** Drops the state slot of `path` if nothing holds it: no pin and no binding. */
   release(path: string): void {
     if (!this.pinned.has(path) && !this.subscribers.has(path)) this.drop(path);
   }
 
-  /** Takes one pin back: without any left, the state signal goes with its last binding. */
+  /** Takes one pin back: without any left, the state slot goes with its last binding. */
   unpin(path: string): void {
     const pins = (this.pinned.get(path) ?? 0) - 1;
     if (pins > 0) {
@@ -342,35 +363,34 @@ export default class SignalRegistry {
   }
 
   /**
-   * For data changed without the model: sets the state signals at `path` and below it to the
+   * For data changed without the model: sets the state slots at `path` and below it to the
    * values the resolver returns. An object that is still the same object is no change here.
    */
   sync(path: string, resolver: ValueResolver): void {
-    const paths =
-      path === "/" ? this.signals.keys() : [path, ...(this.descendants.get(path) ?? [])];
-    for (const each of paths) {
-      const signal = this.signals.get(each);
-      if (!signal) continue;
+    const syncOne = (each: string): void => {
+      const slot = this.signals.get(each);
+      if (!slot) return;
       const value = resolver(each);
       // Not written at all: a write of an object makes the computeds that read it run again
-      if (!Object.is(signal.get(), value)) this.write(each, signal, value);
+      if (!Object.is(slot.value, value)) this.write(each, slot, value);
+    };
+    if (path === "/") {
+      for (const each of this.signals.keys()) syncOne(each);
+      return;
     }
+    syncOne(path);
+    for (const below of this.descendants.get(path) ?? []) syncOne(below);
   }
 
   /**
-   * @param path - Property path to look up or create.
-   * @param initialValue - Value used when creating a new signal.
-   * @param pin - Whether the signal stays when no binding is on its path.
-   * @returns The existing or newly created state signal.
-   * @since 0.1.0
+   * Look up or create a lightweight `PathSlot` without allocating a TC39 `Signal.State`.
+   * Used by UI5 bindings on plain data paths.
    */
-  getOrCreate(path: string, initialValue: unknown, pin = false): Signal.State<unknown> {
-    if (pin) this.pinned.set(path, (this.pinned.get(path) ?? 0) + 1);
-    let signal = this.signals.get(path);
-    if (!signal) {
-      signal = new PathState(initialValue, path, this.writeThrough);
-      this.signals.set(path, signal);
-      // Dropped and not swept yet: the index still lists the path
+  getOrCreateSlot(path: string, initialValue: unknown): PathSlot {
+    let slot = this.signals.get(path);
+    if (!slot) {
+      slot = new PathSlot(initialValue);
+      this.signals.set(path, slot);
       const indexed = this.dropped.delete(path);
       let depth = path === "/" ? 0 : 1;
       for (let idx = path.lastIndexOf("/"); idx > 0; idx = path.lastIndexOf("/", idx - 1)) {
@@ -389,19 +409,35 @@ export default class SignalRegistry {
         this.minDepth = depth;
       }
     }
-    return signal;
+    return slot;
+  }
+
+  /**
+   * @param path - Property path to look up or create.
+   * @param initialValue - Value used when creating a new signal.
+   * @param pin - Whether the signal stays when no binding is on its path.
+   * @returns The existing or newly materialized TC39 `Signal.State`.
+   * @since 0.1.0
+   */
+  getOrCreate(path: string, initialValue: unknown, pin = false): Signal.State<unknown> {
+    if (pin) this.pinned.set(path, (this.pinned.get(path) ?? 0) + 1);
+    const slot = this.getOrCreateSlot(path, initialValue);
+    if (!slot.signal) {
+      slot.signal = new PathState(slot.value, path, this.writeThrough);
+    }
+    return slot.signal;
   }
 
   /**
    * @param path - Property path to retrieve.
-   * @returns The computed or state signal, or `undefined` if not registered.
+   * @returns The computed or state slot, or `undefined` if not registered.
    * @since 0.1.0
    */
-  get(path: string): Signal.State<unknown> | Signal.Computed<unknown> | undefined {
+  get(path: string): SignalLike | undefined {
     return this.computeds.get(path) ?? this.signals.get(path);
   }
 
-  /** The paths below `path` that have or had a state signal. */
+  /** The paths below `path` that have or had a state slot. */
   below(path: string): readonly string[] {
     return this.descendants.get(path) ?? [];
   }
@@ -429,7 +465,7 @@ export default class SignalRegistry {
 
   /**
    * @param path - Property path to check.
-   * @returns `true` if a state or computed signal exists for the path.
+   * @returns `true` if a state slot or computed signal exists for the path.
    * @since 0.1.0
    */
   has(path: string): boolean {
@@ -437,14 +473,14 @@ export default class SignalRegistry {
   }
 
   /**
-   * @param path - Property path of the signal to update.
+   * @param path - Property path of the slot to update.
    * @param value - New value to set.
    * @since 0.1.0
    */
   set(path: string, value: unknown): void {
-    const signal = this.signals.get(path);
-    if (signal) {
-      this.write(path, signal, value);
+    const slot = this.signals.get(path);
+    if (slot) {
+      this.write(path, slot, value);
     }
   }
 
@@ -455,14 +491,14 @@ export default class SignalRegistry {
    */
   invalidateChildren(parentPath: string, resolver: ValueResolver): void {
     if (parentPath === "/") {
-      this.invalidateAll(resolver); // every signal is below the root; the index has no "/" entry
+      this.invalidateAll(resolver);
       return;
     }
     const below = this.descendants.get(parentPath);
     if (below) {
       for (const path of below) {
-        const signal = this.signals.get(path);
-        if (signal) this.write(path, signal, resolver(path), true, false, true);
+        const slot = this.signals.get(path);
+        if (slot) this.write(path, slot, resolver(path), true, false, true);
       }
     }
   }
@@ -473,8 +509,8 @@ export default class SignalRegistry {
    * @since 0.1.0
    */
   invalidateAll(resolver: ValueResolver, notify = true): void {
-    for (const [path, signal] of this.signals) {
-      this.write(path, signal, resolver(path), notify, false, true);
+    for (const [path, slot] of this.signals) {
+      this.write(path, slot, resolver(path), notify, false, true);
     }
   }
 
@@ -505,62 +541,73 @@ export default class SignalRegistry {
 
     const computed = new Signal.Computed(
       () => fn(...deps.map((dep) => this.readDependency(dep, read))),
-      { equals: signalEquals },
+      SIGNAL_OPTIONS,
     );
 
     // Eagerly evaluate so the dependency graph is established immediately.
-    // Without this, a Watcher attached to an unevaluated computed cannot
-    // detect when upstream signals change (the computed has no subscriptions
-    // to its dependencies until its first .get() call).
     // If it throws, nothing has changed.
     computed.get();
 
-    // The state signal the bindings went to when the computed was removed
+    // The state slot the bindings went to when the computed was removed
     this.pinned.delete(path);
     this.drop(path);
-    this.released.delete(path);
     this.computeds.set(path, computed);
     this.countLength(path, 1);
+    this.released.delete(path);
     this.signalReplaced(path, read);
+
     return computed;
   }
 
   /**
+   * Removes a computed signal at `path`.
+   *
    * @param path - Property path of the computed signal to remove.
+   * @returns `true` if a computed signal existed and was removed, `false` otherwise.
    * @since 0.1.0
    */
   removeComputed(path: string, read?: ValueResolver): boolean {
-    if (!this.computeds.delete(path)) return false;
+    if (!this.computeds.delete(path)) {
+      return false;
+    }
     this.countLength(path, -1);
     this.released.add(path);
-    // What a computed that depends on the path follows from now on. Created first: such a
-    // computed may run again while the signals below are set.
-    // Not pinned here: the model pins it for each computed that reads exactly this path.
+    // A computed that depends on `path` needs its state signal before it runs again
     if (this.replaced.has(path)) this.getOrCreate(path, read?.(path));
     this.signalReplaced(path, read);
     return true;
   }
 
   /**
-   * The value of a dependency of a computed: of the closest computed at or above the path
-   * (with `read` for a path inside its value), otherwise of the path's state signal.
+   * Reads one dependency of a computed: from the closest computed at or above `dep`,
+   * otherwise from `dep`'s state signal. Subscribes to the replacement marker of every
+   * computed or removed-computed path on the way, so this computed runs again if one is
+   * created, redefined or removed there.
    */
   private readDependency(dep: string, read: ValueResolver | undefined): unknown {
-    for (let at = dep; ;) {
+    let at = dep;
+    for (;;) {
       const computed = this.computeds.get(at);
       if (computed || this.released.has(at)) {
-        let replaced = this.replaced.get(at);
-        if (!replaced) this.replaced.set(at, (replaced = new Signal.State(0)));
-        replaced.get();
+        let marker = this.replaced.get(at);
+        if (!marker) {
+          marker = new Signal.State(0);
+          this.replaced.set(at, marker);
+        }
+        marker.get();
         if (computed && at === dep) return computed.get();
-        // read() goes through the computed, which makes it a dependency
         if (computed && read) return read(dep);
       }
       const idx = at.lastIndexOf("/");
       if (idx <= 0) break;
       at = at.substring(0, idx);
     }
-    return this.signals.get(dep)?.get();
+    const slot = this.signals.get(dep);
+    if (!slot) return undefined;
+    if (!slot.signal) {
+      slot.signal = new PathState(slot.value, dep, this.writeThrough);
+    }
+    return slot.signal.get();
   }
 
   /** Makes the computeds run again that read `path` or a path below it. */
@@ -570,16 +617,19 @@ export default class SignalRegistry {
     // A computed may have read a state signal below the path. Set even to an equal value,
     // such a signal would not tell it: hence the object in between.
     for (const below of this.descendants.get(path) ?? []) {
-      const signal = this.signals.get(below);
-      if (!signal) continue;
+      const slot = this.signals.get(below);
+      if (!slot) continue;
       let value: unknown;
       try {
-        value = read ? read(below) : signal.get();
+        value = read ? read(below) : slot.value;
       } catch {
         // below a computed that fails: nothing to hold
       }
-      signal.apply(REPLACED);
-      signal.apply(value);
+      slot.value = value;
+      if (slot.signal) {
+        slot.signal.apply(REPLACED);
+        slot.signal.apply(value);
+      }
     }
   }
 
@@ -601,7 +651,7 @@ export default class SignalRegistry {
   }
 
   /**
-   * @returns Total number of registered state and computed signals.
+   * @returns Total number of registered state slots and computed signals.
    * @since 0.1.0
    */
   get size(): number {
@@ -617,13 +667,13 @@ export default class SignalRegistry {
     }
     this.computedSubscribers.clear();
     this.signals.clear();
+    this.descendants.clear();
+    this.dropped.clear();
     this.computeds.clear();
     this.computedLengths.clear();
     this.released.clear();
     this.replaced.clear();
-    this.descendants.clear();
     this.pinned.clear();
-    this.dropped.clear();
     this.subscribers.clear();
     this.minDepth = Infinity;
     this.depths = [];
