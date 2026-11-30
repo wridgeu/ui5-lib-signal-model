@@ -44,18 +44,19 @@
     "*.{json,md,yaml,yml}": "oxfmt"
   },
   "devDependencies": {
-    "@commitlint/cli": "^21.2.4",
-    "@commitlint/config-conventional": "^21.2.4",
+    "@commitlint/cli": "^21.3.0",
+    "@commitlint/config-conventional": "^21.3.0",
+    "@typescript/native": "npm:typescript@~7.0.2",
     "@wdio/cli": "^9.32.0",
     "@wdio/local-runner": "^9.32.0",
     "@wdio/mocha-framework": "^9.32.0",
     "@wdio/spec-reporter": "^9.32.0",
     "husky": "^9.1.7",
-    "lint-staged": "^17.6.2",
-    "oxfmt": "^0.80.0",
-    "oxlint": "^1.95.0",
+    "lint-staged": "^17.6.3",
+    "oxfmt": "^0.81.0",
+    "oxlint": "^1.96.0",
     "rimraf": "^6.1.4",
-    "typescript": "~6.0.3",
+    "typescript": "npm:@typescript/typescript6@~6.0.2",
     "wdio-qunit-service": "^2.0.2"
   },
   "overrides": {

@@ -201,18 +201,32 @@ export function mergeInPlace(
       ) {
         changed = true;
       }
-    } else if (
-      !Object.is(oldValue, newValue) &&
+    } else if (!Object.is(oldValue, newValue)) {
+      // Clone incoming arrays and plain objects to prevent external mutation, with the
+      // function JSONModel's merge uses: class instances inside stay the same instances.
+      let stored = newValue;
+      if (Array.isArray(newValue)) {
+        stored = deepExtend([], newValue);
+      } else if (isPlainObject(newValue)) {
+        stored = deepExtend({}, newValue);
+      }
       // Equal non-merged objects (e.g. two Dates with the same time or two equal class
-      // instances) are no change for bindings or JSONModel
-      !(
+      // instances) are no change for bindings or JSONModel, but JSONModel's merge still
+      // stores the new instance so a later write below it does not mutate a list's old row.
+      if (
         typeof oldValue === "object" &&
         oldValue !== null &&
         typeof newValue === "object" &&
         newValue !== null &&
         deepEqual(oldValue, newValue)
-      )
-    ) {
+      ) {
+        try {
+          target[key] = stored;
+        } catch (error) {
+          throw refused(error);
+        }
+        continue;
+      }
       changed = true;
       // A list binding compares values: another instance with the same content is no change
       let rowChanged: boolean | undefined;
@@ -227,14 +241,6 @@ export function mergeInPlace(
           // Once per merge is enough
           lists.delete(below);
         }
-      }
-      // Clone incoming arrays and plain objects to prevent external mutation, with the
-      // function JSONModel's merge uses: class instances inside stay the same instances.
-      let stored = newValue;
-      if (Array.isArray(newValue)) {
-        stored = deepExtend([], newValue);
-      } else if (isPlainObject(newValue)) {
-        stored = deepExtend({}, newValue);
       }
       try {
         target[key] = stored;
