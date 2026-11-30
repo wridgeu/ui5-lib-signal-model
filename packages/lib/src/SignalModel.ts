@@ -820,18 +820,19 @@ export default class SignalModel<T extends object = Record<string, unknown>> ext
         // What the data holds now: a setter or a typed array can store another value
         const stored = parent[propertyName];
         this.registry.set(resolvedPath, stored);
-        // The value that was there: nothing has changed for the objects above it, and a
-        // change would take away what a user is typing into a field on one of them
+        // The value that was there: the objects above it are only brought along. A list
+        // checks its rows, a binding on one of the objects compares; told of a change, it
+        // would take away what a user is typing into its field.
         const kept =
           had && Object.is(before, stored) && (typeof stored !== "object" || stored === null);
-        if (!kept) this._invalidateParentSignals(resolvedPath);
+        this._invalidateParentSignals(resolvedPath, kept);
         // Also for primitives: a binding may point below one (e.g. "/name/length")
         this.registry.invalidateChildren(resolvedPath, this._readPath);
         // An array write changes more than the written path: its length, or,
         // when the length itself is written, which elements exist.
         if (Array.isArray(parent)) {
           if (propertyName === "length") {
-            if (!kept) this.registry.invalidateChildren(objectPath, this._readPath);
+            this.registry.invalidateChildren(objectPath, this._readPath);
           } else {
             this.registry.set(lengthPath(objectPath), parent.length);
           }
@@ -1618,17 +1619,17 @@ export default class SignalModel<T extends object = Record<string, unknown>> ext
     return node;
   }
 
-  private _invalidateParentSignals(path: string): void {
+  private _invalidateParentSignals(path: string, above = false): void {
     if (this.registry.minDepth >= depthOf(path)) {
       return;
     }
     let idx = path.lastIndexOf("/");
     while (idx > 0) {
       const parentPath = path.substring(0, idx);
-      this.registry.refresh(parentPath, this._readPath);
+      this.registry.refresh(parentPath, this._readPath, false, above);
       idx = path.lastIndexOf("/", idx - 1);
     }
-    this.registry.refresh("/", this._readPath);
+    this.registry.refresh("/", this._readPath, false, above);
   }
 
   /**

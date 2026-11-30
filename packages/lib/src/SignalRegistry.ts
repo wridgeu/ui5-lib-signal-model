@@ -184,11 +184,12 @@ export default class SignalRegistry {
   /**
    * Sets the state signal of `path`, if there is one, to the value the resolver returns.
    * With `force` its bindings are told also when the signal already holds that value: a
-   * binding may show another one.
+   * binding may show another one. With `above` the write was above the path, or changed
+   * nothing: see write().
    */
-  refresh(path: string, resolver: ValueResolver, force = false): void {
+  refresh(path: string, resolver: ValueResolver, force = false, above = false): void {
     const signal = this.signals.get(path);
-    if (signal) this.write(path, signal, resolver(path), true, force);
+    if (signal) this.write(path, signal, resolver(path), true, force, above);
   }
 
   /** Whether `path` held a computed that was removed. */

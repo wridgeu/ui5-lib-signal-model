@@ -139,7 +139,7 @@ export default class SignalPropertyBinding extends ClientPropertyBinding {
   /** The comparison of JSONModel, and for a Date the time the binding showed */
   private _same(self: ClientPropertyBindingInternal, value: unknown): boolean {
     return value instanceof Date && self.oValue instanceof Date && this._time !== undefined
-      ? value.getTime() === this._time
+      ? Object.is(value.getTime(), this._time)
       : deepEqual(self.oValue, value);
   }
 

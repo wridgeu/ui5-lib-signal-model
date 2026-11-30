@@ -2205,5 +2205,47 @@ QUnit.module(
         model.destroy();
       },
     );
+
+    QUnit.test(
+      "a write of the value that is there makes a list check its rows, as in JSONModel",
+      (assert) => {
+        for (const model of [
+          new JSONModel({ rows: [{ n: "a" }, { n: "b" }] }),
+          new SignalModel<Record<string, unknown>>({ rows: [{ n: "a" }, { n: "b" }] }),
+        ]) {
+          const list = model.bindList("/rows", undefined, new Sorter("n"));
+          // As a growing list does
+          (
+            list as unknown as { enableExtendedChangeDetection(): void }
+          ).enableExtendedChangeDetection();
+          let events = 0;
+          list.attachChange(() => events++);
+          list.getContexts(0, 10);
+          const rows = model.getProperty("/rows") as { n: string }[];
+          rows[0]!.n = "z";
+          model.setProperty("/rows/0/n", "z");
+          assert.strictEqual(events, 1, "told");
+          assert.deepEqual(
+            list.getContexts(0, 10).map((context) => context.getProperty("n") as string),
+            ["b", "z"],
+          );
+          model.destroy();
+        }
+      },
+    );
+
+    QUnit.test("an invalid Date that arrives again is no change", async (assert) => {
+      const date = new Date("x");
+      const model = new SignalModel<Record<string, unknown>>({ f: { d: date } });
+      let events = 0;
+      const binding = model.bindProperty("/f/d");
+      binding.initialize();
+      binding.attachChange(() => events++);
+      model.setProperty("/f", { d: date });
+      model.setProperty("/f/d", date);
+      await Promise.resolve();
+      assert.strictEqual(events, 0);
+      model.destroy();
+    });
   },
 );
