@@ -29,6 +29,15 @@ function asInternal(self: SignalPropertyBinding): ClientPropertyBindingInternal 
 }
 
 /**
+ * Whether a write below the value can change it while it stays the same object. A Date has
+ * nothing below it and is compared by its time, as JSONModel does: an equal one is no
+ * change, and does not take away what a user is typing into a date field.
+ */
+function holdsValues(value: unknown): boolean {
+  return typeof value === "object" && value !== null && !(value instanceof Date);
+}
+
+/**
  * Property binding that subscribes to a signal for push-based change notification.
  *
  * @namespace ui5.model.signal
@@ -69,7 +78,7 @@ export default class SignalPropertyBinding extends ClientPropertyBinding {
     // Without a write that a signal has reported, the values are compared as in JSONModel.
     // With one, an object counts as changed: it stays the same object when something
     // below it is written.
-    const written = queued && typeof value === "object" && value !== null;
+    const written = queued && holdsValues(value);
     this._applyUpdate(self, value, forceUpdate || written || !deepEqual(value, self.oValue));
   }
 
@@ -89,7 +98,9 @@ export default class SignalPropertyBinding extends ClientPropertyBinding {
     this._shown = undefined;
     const value = this._isDirectSignal ? signalValue : self._getValue();
     // An object stays the same object when something below it is written
-    const changed = (typeof value === "object" && value !== null) || !Object.is(self.oValue, value);
+    const changed =
+      holdsValues(value) ||
+      (value instanceof Date ? !deepEqual(self.oValue, value) : !Object.is(self.oValue, value));
     this._applyUpdate(self, value, changed);
   }
 

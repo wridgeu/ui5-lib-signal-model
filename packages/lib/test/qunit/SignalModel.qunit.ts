@@ -1956,5 +1956,29 @@ QUnit.module(
         assert.notOk(settled, "as JSONModel's");
       },
     );
+
+    QUnit.test("an equal Date is no change for a binding, as in JSONModel", async (assert) => {
+      const data = (): Record<string, unknown> => ({ row: { due: new Date(2026, 1, 2), n: 1 } });
+      for (const model of [
+        new JSONModel(data()),
+        new SignalModel<Record<string, unknown>>(data()),
+        new SignalModel<Record<string, unknown>>(data(), { syncUpdates: true }),
+      ]) {
+        let events = 0;
+        const binding = model.bindProperty("/row/due");
+        binding.initialize();
+        binding.attachChange(() => events++);
+        model.setProperty("/row/due", new Date(2026, 1, 2));
+        model.setProperty("/row", data().row);
+        model.setData(data());
+        model.setData(data(), true);
+        await Promise.resolve();
+        assert.strictEqual(events, 0, "equal dates");
+        model.setProperty("/row/due", new Date(2026, 1, 3));
+        await Promise.resolve();
+        assert.strictEqual(events, 1, "another day");
+        model.destroy();
+      }
+    });
   },
 );
