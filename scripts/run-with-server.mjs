@@ -133,10 +133,16 @@ const server = spawnNpm(["run", serverScript], {
   detached: !isWin,
 });
 
+let stdoutBuf = "";
 server.stdout.on("data", (chunk) => {
-  const match = /URL:\s*(https?:\/\/\S+)/.exec(chunk.toString());
-  if (match) {
-    detectedUrl = match[1].replace(/\/$/, "");
+  stdoutBuf += chunk.toString();
+  const lines = stdoutBuf.split(/\r?\n/);
+  stdoutBuf = lines.pop() ?? "";
+  for (const line of lines) {
+    const match = /URL:\s*(https?:\/\/\S+)/.exec(line);
+    if (match) {
+      detectedUrl = match[1].replace(/\/$/, "");
+    }
   }
 });
 server.stdout.pipe(process.stdout);

@@ -21,7 +21,7 @@ if (!(
   console.error("FUZZ_FROM, FUZZ_COUNT, and FUZZ_BLOCK have to be positive whole numbers");
   process.exit(1);
 }
-const baseUrl = process.env.TEST_BASE_URL || "http://localhost:8080";
+const baseUrl = (process.env.TEST_BASE_URL || "http://localhost:8080").replace(/\/$/, "");
 // A block takes about three minutes on a laptop
 const MINUTES_PER_BLOCK = 10;
 
