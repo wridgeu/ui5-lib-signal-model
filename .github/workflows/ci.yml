@@ -5,9 +5,17 @@ on:
   workflow_call:
   workflow_dispatch:
 
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   ci:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:
@@ -22,6 +30,10 @@ jobs:
       - run: npm run fmt:check
       - run: npm run lint
       - run: npm run typecheck
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.ui5/framework
+          key: ui5-framework-${{ hashFiles('packages/lib/ui5.yaml', 'packages/demo-app/ui5.yaml') }}
       - run: npm run build
       - run: npm run test:qunit
       # UI5's own test files, downloaded by test:ui5 only if they are missing

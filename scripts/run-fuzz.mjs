@@ -1,19 +1,27 @@
 /**
  * The deep run of the parity fuzz (packages/lib/test/qunit/ParityFuzz.qunit.ts) in
- * headless Chrome, against a dev server on http://localhost:8080. `npm run test:qunit`
- * runs 8 seeds; this runs many, a block per page load.
+ * headless Chrome, against a dev server on http://localhost:8080 (or TEST_BASE_URL).
+ * `npm run test:qunit` runs 8 seeds; this runs many, a block per page load.
  *
- * FUZZ_FROM (default 1), FUZZ_COUNT (default 800): the seeds to run.
+ * FUZZ_FROM (default 1), FUZZ_COUNT (default 800), FUZZ_BLOCK (default 100): the seeds to run.
  */
 import { remote } from "webdriverio";
 
 const first = Number(process.env.FUZZ_FROM || 1);
 const total = Number(process.env.FUZZ_COUNT || 800);
-if (!(Number.isInteger(first) && first > 0 && Number.isInteger(total) && total > 0)) {
-  console.error("FUZZ_FROM and FUZZ_COUNT have to be positive whole numbers");
+const block = Number(process.env.FUZZ_BLOCK || 100);
+if (!(
+  Number.isInteger(first) &&
+  first > 0 &&
+  Number.isInteger(total) &&
+  total > 0 &&
+  Number.isInteger(block) &&
+  block > 0
+)) {
+  console.error("FUZZ_FROM, FUZZ_COUNT, and FUZZ_BLOCK have to be positive whole numbers");
   process.exit(1);
 }
-const BLOCK = 100;
+const baseUrl = process.env.TEST_BASE_URL || "http://localhost:8080";
 // A block takes about three minutes on a laptop
 const MINUTES_PER_BLOCK = 10;
 
@@ -24,10 +32,10 @@ const browser = await remote({
 
 let failed = false;
 try {
-  for (let from = first; from < first + total; from += BLOCK) {
-    const count = Math.min(BLOCK, first + total - from);
+  for (let from = first; from < first + total; from += block) {
+    const count = Math.min(block, first + total - from);
     await browser.url(
-      `http://localhost:8080/test-resources/ui5/model/signal/qunit/testsuite.qunit.html?filter=random%20operations&fuzzFrom=${from}&fuzzCount=${count}`,
+      `${baseUrl}/test-resources/ui5/model/signal/qunit/testsuite.qunit.html?filter=random%20operations&fuzzFrom=${from}&fuzzCount=${count}`,
     );
     let state;
     for (let i = 0; i < MINUTES_PER_BLOCK * 30; i++) {
@@ -46,7 +54,7 @@ try {
       if (state.result.includes("completed")) break;
       await new Promise((resolve) => setTimeout(resolve, 2000));
     }
-    const done = /(\d+) tests completed.*?(\d+) failed/.exec(state.result);
+    const done = /(\d+) tests? completed.*?(\d+) failed/.exec(state.result);
     if (!done) {
       console.error(`Seeds ${from} to ${from + count - 1}: not finished. ${state.result}`);
       failed = true;

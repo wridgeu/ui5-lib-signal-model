@@ -31,8 +31,19 @@ const serverScript = getArg("--server-script") || "start:lib";
 const testScript = getArg("--test-script") || "wdio:qunit";
 const testBaseUrl = getArg("--test-base-url");
 
-async function waitForServer(url, maxAttempts = 60) {
+async function waitForServer(url, serverProc, maxAttempts = 60) {
+  let exitCode = null;
+  let exitSignal = null;
+  serverProc.once("exit", (code, signal) => {
+    exitCode = code;
+    exitSignal = signal;
+  });
   for (let i = 0; i < maxAttempts; i++) {
+    if (serverProc.exitCode !== null || serverProc.signalCode !== null) {
+      throw new Error(
+        `Server exited before becoming ready (code=${exitCode ?? serverProc.exitCode}, signal=${exitSignal ?? serverProc.signalCode})`,
+      );
+    }
     try {
       const res = await fetch(url);
       if (res.ok) return;
@@ -82,9 +93,28 @@ function killProcessTree(proc) {
 }
 
 const isWin = platform() === "win32";
-const server = spawn("npm", ["run", serverScript], {
+
+/**
+ * Spawn npm without `shell: true` (avoids Node DEP0190 deprecation warning).
+ *
+ * Uses Node's `npm_execpath` when invoked via npm, falling back to `cmd.exe`
+ * on Windows or `npm` directly on Unix.
+ *
+ * @param {string[]} npmArgs Arguments to pass to npm
+ * @param {import("node:child_process").SpawnOptions} options Spawn options
+ * @returns {import("node:child_process").ChildProcess} Spawned child process
+ */
+function spawnNpm(npmArgs, options) {
+  if (process.env.npm_execpath) {
+    return spawn(process.execPath, [process.env.npm_execpath, ...npmArgs], options);
+  }
+  return isWin
+    ? spawn("cmd.exe", ["/d", "/s", "/c", "npm", ...npmArgs], options)
+    : spawn("npm", npmArgs, options);
+}
+
+const server = spawnNpm(["run", serverScript], {
   stdio: "pipe",
-  shell: true,
   // On Unix/macOS, create a process group so killProcessTree can send
   // SIGTERM to the entire tree. Not needed on Windows where taskkill /T
   // handles tree killing without process groups.
@@ -99,21 +129,31 @@ server.stderr.pipe(process.stderr);
 // stdio pipes — if killProcessTree fails, the parent should still exit.
 if (!isWin) server.unref();
 
+const onSignal = (signal) => {
+  killProcessTree(server);
+  process.exit(signal === "SIGINT" ? 130 : 143);
+};
+process.once("SIGINT", onSignal);
+process.once("SIGTERM", onSignal);
+
 try {
-  await waitForServer(readyUrl);
+  await waitForServer(readyUrl, server);
 
   const testArgs = ["run", testScript];
   if (testBaseUrl) {
     testArgs.push("--", `--baseUrl=${testBaseUrl}`);
   }
 
-  const test = spawn("npm", testArgs, {
+  const testEnv = testBaseUrl ? { ...process.env, TEST_BASE_URL: testBaseUrl } : process.env;
+  const test = spawnNpm(testArgs, {
     stdio: "inherit",
-    shell: true,
+    env: testEnv,
   });
 
   const code = await new Promise((resolve) => test.on("close", resolve));
-  process.exitCode = code;
+  process.exitCode = code ?? 1;
 } finally {
+  process.off("SIGINT", onSignal);
+  process.off("SIGTERM", onSignal);
   killProcessTree(server);
 }
