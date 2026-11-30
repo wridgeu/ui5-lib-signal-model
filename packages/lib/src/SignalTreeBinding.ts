@@ -74,6 +74,9 @@ export default class SignalTreeBinding extends ClientTreeBinding {
   override refresh(forceUpdate?: boolean): void {
     // As JSONModel: a suspended binding does nothing unless forced
     if (this.isSuspended() && !forceUpdate) return;
+    if (forceUpdate) cancelFlush(this);
+    // As filter()/sort()/expand()/collapse(): queued writes are told before refresh fires
+    flushNow(this.oModel);
     if (this._subscribedPath) {
       this.oModel._syncSignals(this._subscribedPath);
       // The check below covers this binding: a queued update would be a second event
