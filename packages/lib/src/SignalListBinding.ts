@@ -50,6 +50,10 @@ function asInternal(self: SignalListBinding): ListBindingInternal {
 
 /** The model's row that a row of a list is a copy of (see holdOwnRows) */
 const copyOf = new WeakMap<object, object>();
+/** The row the list held before it took that copy */
+const heldBefore = new WeakMap<object, unknown>();
+/** Rows a copy does not render: a key that holds undefined, a class instance */
+const notCopied = new WeakSet<object>();
 
 /**
  * For a list whose rows are equal to the model's but other objects: the rows it holds may
@@ -67,11 +71,27 @@ function holdOwnRows(
     const row = theirs[key];
     const old = mine[key];
     if (old === row || typeof row !== "object" || row === null) continue;
-    if (typeof old === "object" && old !== null && copyOf.get(old) === row) continue;
+    const copied = typeof old === "object" && old !== null && copyOf.has(old);
+    if (copied && copyOf.get(old as object) === row) continue;
+    // The row it held is the model's again (an undo): that one, as JSONModel's list
+    const before = copied ? heldBefore.get(old as object) : old;
+    if (before === row) {
+      mine[key] = row;
+      continue;
+    }
+    // Another equal object again (data that is polled): the copy is one of that as well
+    if (copied) {
+      copyOf.set(old as object, row);
+      continue;
+    }
+    if (notCopied.has(row)) continue;
     const copy = deepExtend(Array.isArray(row) ? [] : {}, row) as object;
-    // Not a row the copy does not render (a key that holds undefined, a class instance)
-    if (!deepEqual(copy, row)) continue;
+    if (!deepEqual(copy, row)) {
+      notCopied.add(row);
+      continue;
+    }
     copyOf.set(copy, row);
+    heldBefore.set(copy, before);
     mine[key] = copy;
   }
 }

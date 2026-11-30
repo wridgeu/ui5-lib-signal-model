@@ -2423,5 +2423,29 @@ QUnit.module(
         model.destroy();
       }
     });
+
+    QUnit.test(
+      "a list holds the model's rows again after equal copies and an undo",
+      async (assert) => {
+        for (const model of [
+          new JSONModel({ rows: [{ n: "a" }, { n: "b" }, { n: "c" }] }),
+          new SignalModel<Record<string, unknown>>({ rows: [{ n: "a" }, { n: "b" }, { n: "c" }] }),
+        ]) {
+          const list = model.bindList("/rows", undefined, new Sorter("n"));
+          let events = 0;
+          list.attachChange(() => events++);
+          list.getContexts(0, 10);
+          const rows = (model.getProperty("/rows") as unknown[]).slice();
+          model.setProperty("/rows", structuredClone(rows));
+          await Promise.resolve();
+          model.setProperty("/rows", rows.slice());
+          await Promise.resolve();
+          model.setProperty("/rows/0/n", "z");
+          await Promise.resolve();
+          assert.strictEqual(events, 0, "its rows are the model's: no change it can see");
+          model.destroy();
+        }
+      },
+    );
   },
 );
