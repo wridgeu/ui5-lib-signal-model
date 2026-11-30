@@ -410,7 +410,7 @@ QUnit.module("Control Parity", () => {
       cloned.destroy();
       await settled();
 
-      const registry = (model as unknown as { registry: SignalRegistry }).registry;
+      const registry = (model as unknown as { _registry: SignalRegistry })._registry;
       assert.strictEqual(
         registry.subscribers.size,
         0,
@@ -530,7 +530,7 @@ QUnit.module("Control Parity", () => {
       assert.strictEqual((view.byId("leaf") as Text).getText(), "Updated");
       assert.strictEqual((view.byId("named") as Text).getText(), "Bye");
 
-      const registry = (main as unknown as { registry: SignalRegistry }).registry;
+      const registry = (main as unknown as { _registry: SignalRegistry })._registry;
       assert.notOk(
         registry.subscribers.has("/once"),
         "OneTime binding does not retain a signal subscription",
@@ -543,6 +543,53 @@ QUnit.module("Control Parity", () => {
       view.destroy();
       main.destroy();
       extra.destroy();
+    },
+  );
+
+  QUnit.test(
+    "isA() recognizes JSONModel & JSON*Bindings, subclass field names do not collide, and loadData rejects bad params",
+    async (assert) => {
+      class CustomSubModel extends SignalModel<Record<string, unknown>> {
+        registry = "user-field";
+        observe = "user-field";
+        syncUpdates = "user-field";
+        autoCreatePaths = "user-field";
+        strictLeafCheck = "user-field";
+      }
+      const model = new CustomSubModel({ name: "Alice", items: [], tree: [] });
+      assert.ok(model.isA("sap.ui.model.json.JSONModel"), "model.isA(JSONModel)");
+      assert.ok(
+        model.isA(["sap.ui.model.odata.v2.ODataModel", "sap.ui.model.json.JSONModel"]),
+        "model.isA(array containing JSONModel)",
+      );
+      assert.ok(model.isA("sap.ui.model.ClientModel"), "model.isA(ClientModel) still works");
+      assert.notOk(model.isA("sap.ui.model.xml.XMLModel"), "unrelated type is false");
+
+      const prop = model.bindProperty("/name");
+      const list = model.bindList("/items");
+      const tree = model.bindTree("/tree");
+      assert.ok(prop.isA("sap.ui.model.json.JSONPropertyBinding"), "prop.isA(JSONPropertyBinding)");
+      assert.ok(list.isA("sap.ui.model.json.JSONListBinding"), "list.isA(JSONListBinding)");
+      assert.ok(tree.isA("sap.ui.model.json.JSONTreeBinding"), "tree.isA(JSONTreeBinding)");
+
+      // Subclass unprefixed fields must not break model writes
+      assert.ok(model.setProperty("/name", "Bob"));
+      assert.strictEqual(model.getProperty("/name"), "Bob");
+      assert.strictEqual(model.registry, "user-field");
+
+      // Unserializable params (Symbol) reject instead of throwing synchronously
+      let rejected = false;
+      try {
+        await model.loadData("/never", { bad: Symbol("x") });
+      } catch {
+        rejected = true;
+      }
+      assert.ok(rejected, "loadData rejects asynchronously on unserializable params");
+
+      prop.destroy();
+      list.destroy();
+      tree.destroy();
+      model.destroy();
     },
   );
 });

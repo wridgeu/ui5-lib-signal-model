@@ -1146,7 +1146,7 @@ QUnit.module("ComputedSignals", () => {
     model.createComputed("/c", ["/a", "/o/b"], (a, b) => (a as number) + (b as number));
     model.createComputed("/e", ["/o/b"], (b) => b);
     // oxlint-disable-next-line typescript/no-explicit-any -- private state of the registry
-    const replaced = (model as any).registry.replaced as Map<string, unknown>;
+    const replaced = (model as any)._registry.replaced as Map<string, unknown>;
     assert.strictEqual(replaced.size, 0, "none for plain dependencies");
     model.createComputed("/f", ["/c"], (c) => c);
     assert.deepEqual([...replaced.keys()], ["/c"], "one for a computed another one depends on");
@@ -1158,7 +1158,7 @@ QUnit.module("ComputedSignals", () => {
       model.createComputed("/o/g", ["/a"], (a) => a);
     }
     // oxlint-disable-next-line typescript/no-explicit-any -- private state of the registry
-    const below = (model as any).registry.descendants.get("/o") as string[];
+    const below = (model as any)._registry.descendants.get("/o") as string[];
     assert.deepEqual(below, ["/o/b", "/o/g"], "listed once, however often it was replaced");
     model.destroy();
   });
@@ -1230,7 +1230,7 @@ QUnit.module("ComputedSignals", () => {
     model.createComputed("/c", ["/a"], (a) => a);
     model.removeComputed("/c");
     // oxlint-disable-next-line typescript/no-explicit-any -- private state of the registry
-    const signals = (model as any).registry.signals as Map<string, unknown>;
+    const signals = (model as any)._registry.signals as Map<string, unknown>;
     assert.deepEqual([...signals.keys()], [], "not for its dependency either");
     model.destroy();
   });
@@ -1287,7 +1287,7 @@ QUnit.module("ComputedSignals", () => {
 
   QUnit.test("a createComputed that fails leaves no signal for its dependencies", (assert) => {
     const model = new SignalModel({ a: 1, b: 2 });
-    const signals = (model as unknown as { registry: { signals: Map<string, unknown> } }).registry
+    const signals = (model as unknown as { _registry: { signals: Map<string, unknown> } })._registry
       .signals;
     model.getSignal("/a");
     assert.throws(() =>
@@ -1343,7 +1343,7 @@ QUnit.module("ComputedSignals", () => {
 
   QUnit.test("a removed computed leaves no signal for its dependencies", async (assert) => {
     const model = new SignalModel({ a: 1, b: 2 });
-    const signals = (model as unknown as { registry: { signals: Map<string, unknown> } }).registry
+    const signals = (model as unknown as { _registry: { signals: Map<string, unknown> } })._registry
       .signals;
     model.createComputed("/sum", ["/a", "/b"], (a, b) => (a as number) + (b as number));
     model.createComputed("/double", ["/a"], (a) => (a as number) * 2);
@@ -1365,8 +1365,8 @@ QUnit.module("ComputedSignals", () => {
     "the state signal of a removed computed goes with the computeds that read it",
     (assert) => {
       const model = new SignalModel<Record<string, unknown>>({ a: 1 });
-      const signals = (model as unknown as { registry: { signals: Map<string, unknown> } }).registry
-        .signals;
+      const signals = (model as unknown as { _registry: { signals: Map<string, unknown> } })
+        ._registry.signals;
       model.createComputed("/c", ["/a"], (a) => a);
       model.createComputed("/d", ["/c"], (c) => c);
       model.createComputed("/e", ["/c"], (c) => c);
@@ -1386,13 +1386,13 @@ QUnit.module("ComputedSignals", () => {
     const model = new SignalModel<Record<string, unknown>>({ a: 1 });
     const registry = (
       model as unknown as {
-        registry: {
+        _registry: {
           released: Set<string>;
           replaced: Map<string, unknown>;
           signals: Map<string, unknown>;
         };
       }
-    ).registry;
+    )._registry;
     const kept = (): number[] => [
       registry.released.size,
       registry.replaced.size,
@@ -1524,7 +1524,7 @@ QUnit.module("ComputedSignals", () => {
     // The binding stays, so the registry remembers that /u was a computed
     model.removeComputed("/u");
     // oxlint-disable-next-line typescript/no-explicit-any -- private state of the registry
-    const replaced = (model as any).registry.replaced as Map<string, unknown>;
+    const replaced = (model as any)._registry.replaced as Map<string, unknown>;
     assert.throws(
       () =>
         model.createComputed("/bad", ["/u"], () => {
@@ -1596,7 +1596,7 @@ QUnit.module("ComputedSignals", () => {
     binding.destroy();
     model.removeComputed("/o");
     // oxlint-disable-next-line typescript/no-explicit-any -- private state of the registry
-    assert.strictEqual((model as any).registry.released.size, 0, "forgotten with the binding");
+    assert.strictEqual((model as any)._registry.released.size, 0, "forgotten with the binding");
     model.destroy();
   });
 
@@ -1671,7 +1671,7 @@ QUnit.module("ComputedSignals", () => {
     // About 30 ms; with an array per path it was about 300 ms
     assert.ok(took < 150, `20,000 bindings left in ${Math.round(took)} ms`);
     // oxlint-disable-next-line typescript/no-explicit-any -- private state of the registry
-    assert.strictEqual((model as any).registry.size, 0);
+    assert.strictEqual((model as any)._registry.size, 0);
     model.destroy();
   });
 
@@ -1687,7 +1687,7 @@ QUnit.module("ComputedSignals", () => {
     model.removeComputed("/xy");
     assert.strictEqual(model.getProperty("/xy/v"), undefined, "gone with its computed");
     // oxlint-disable-next-line typescript/no-explicit-any -- private state of the registry
-    assert.deepEqual([...(model as any).registry.computedLengths.keys()], ["/deep/a/c".length]);
+    assert.deepEqual([...(model as any)._registry.computedLengths.keys()], ["/deep/a/c".length]);
     model.destroy();
   });
 

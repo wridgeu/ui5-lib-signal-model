@@ -138,8 +138,14 @@ export default class DataLoader<T extends object> {
     // Requests without a body carry the parameters in the URL, as jQuery.ajax
     const inUrl = method === "GET" || method === "HEAD";
     // Empty for an empty object: no "?" without a query then, and no body
-    const paramString =
-      typeof parameters === "string" ? parameters : parameters ? toQuery(parameters) : "";
+    let paramString: string;
+    try {
+      paramString =
+        typeof parameters === "string" ? parameters : parameters ? toQuery(parameters) : "";
+    } catch (error) {
+      if (isAsync) return Promise.reject(error);
+      throw error;
+    }
     if (paramString && inUrl) {
       fullURL += (fullURL.includes("?") ? "&" : "?") + paramString;
     }
