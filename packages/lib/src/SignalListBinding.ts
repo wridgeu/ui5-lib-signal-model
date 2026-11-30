@@ -124,6 +124,8 @@ export default class SignalListBinding extends ClientListBinding {
   _rowChanged = false;
   /** Like _merged, but only until the bindings were updated after the merge */
   private _mergedNow = false;
+  /** Row key when a single-row mergeProperty reached this list; null when the whole list was merged */
+  private _mergedRow: string | null = null;
   /** Counts the merges, so that the end of one does not take the mark of a later one */
   private _merges = 0;
   /** A change event is owed for rows that were taken ahead of a merge (see _beforeMerge) */
@@ -164,12 +166,9 @@ export default class SignalListBinding extends ClientListBinding {
     const own = this._subscribedPath;
     if (!own) return;
     const below = this._below;
-    const reached =
-      path === "/" ||
-      path === own ||
-      own.startsWith(`${path}/`) ||
-      // a row itself
-      (path.startsWith(below) && !path.includes("/", below.length));
+    const wholeList = path === "/" || path === own || own.startsWith(`${path}/`);
+    const singleRow = !wholeList && path.startsWith(below) && !path.includes("/", below.length);
+    const reached = wholeList || singleRow;
     const internal = asInternal(this);
     const shared = this._sharedRows;
     this._sharedRows = undefined;
@@ -186,13 +185,27 @@ export default class SignalListBinding extends ClientListBinding {
       this._copyRows();
     }
     this._merged = true;
-    this._mergedNow = true;
+    if (wholeList) {
+      this._mergedNow = true;
+      this._mergedRow = null;
+    } else {
+      const rowKey = path.slice(below.length);
+      if (this._mergedNow || (this._mergedRow !== null && this._mergedRow !== rowKey)) {
+        this._mergedNow = true;
+        this._mergedRow = null;
+      } else {
+        this._mergedRow = rowKey;
+      }
+    }
     const merge = ++this._merges;
     // Until the bindings were updated after the merge. Two hops, so that an update queued
     // later in this task still runs first. A list suspended by then is checked at resume().
     queueMicrotask(() =>
       queueMicrotask(() => {
-        if (merge === this._merges && !internal.bSuspended) this._mergedNow = false;
+        if (merge === this._merges && !internal.bSuspended) {
+          this._mergedNow = false;
+          this._mergedRow = null;
+        }
       }),
     );
   }
@@ -337,16 +350,28 @@ export default class SignalListBinding extends ClientListBinding {
 
     let changeDetected = (internal.oList as unknown[]).length !== (list as unknown[]).length;
     if (!deepEqual(internal.oList, list)) {
-      // Where the key of a row is the row object itself, JSONModel compares the objects, and
-      // its merge replaces them
-      changeDetected ||=
-        this._mergedNow &&
-        !internal.bDetectUpdates &&
-        !!internal.aLastContextData?.some((key) => typeof key === "object" && key !== null);
+      // Where the key of a row is an object (e.g. the row itself), JSONModel compares by
+      // identity, and its merge replaces the merged rows (whole list for setData, one row
+      // for a single-row mergeProperty).
+      if (!internal.bDetectUpdates && internal.aLastContextData) {
+        if (this._mergedNow) {
+          changeDetected ||= internal.aLastContextData.some(
+            (key) => typeof key === "object" && key !== null,
+          );
+        } else if (this._mergedRow !== null && internal.aLastContexts) {
+          const rowPath = `${this._below}${this._mergedRow}`;
+          const idx = internal.aLastContexts.findIndex((ctx) => ctx.getPath() === rowPath);
+          if (idx >= 0) {
+            const key = internal.aLastContextData[idx];
+            changeDetected ||= typeof key === "object" && key !== null;
+          }
+        }
+      }
       this.update();
     }
 
     this._mergedNow = false;
+    this._mergedRow = null;
 
     const contexts = internal._getContexts(internal.iLastStartIndex, internal.iLastLength);
     if (internal.aLastContexts) {
