@@ -110,23 +110,28 @@ npm run clean  # remove dist and .ui5 caches
 
 ### Benchmark
 
-A self-contained benchmark suite compares SignalModel vs JSONModel across 24 scenarios on OpenUI5 1.154.0. Each number is the time from a model write until UI5 has re-rendered the affected controls; browser layout and paint are not included. The largest difference is 2,000 consecutive synchronous `setProperty` calls on a model with 2,000 bindings: ~17 ms instead of ~1.0 s (**59x faster**, 95% CI 59x-60x), because JSONModel checks every binding on every call. That holds for writes that reach no list. A loop of writes to the rows of a list checks the list at every write: with a growing list it costs about what it costs with JSONModel (see [the differences](docs/jsonmodel-differences.md#lists-are-told-with-every-write)). With `bAsyncUpdate`, the mitigation UI5 recommends, JSONModel does the same work in ~17 ms, the same as SignalModel within the measurement. Across all 24 scenarios, SignalModel is faster in 19 (in three of them, `setData` replace, a full deep merge and one of the two full `bAsyncUpdate` batches, by 1-4%) and not clearly different in 5 (replacing a list, table, grid table or tree, where rendering dominates, and the other full `bAsyncUpdate` batch). None is slower.
+24 scenarios on OpenUI5 1.154.0, timed from model write until UI5 re-renders affected controls (excluding browser layout and paint):
+
+- **Overall**: 19 faster, 5 no clear difference, 0 slower.
+- **Biggest wins**: 2,000 sync `setProperty` calls (~17 ms vs ~1.0 s, **59x faster**) and pinpoint `setData` merge into 20,000 items (~33 µs vs ~18 ms, **550x faster**).
+- **Where they match**: full `bAsyncUpdate` batches (~17 ms both) and whole list, table, or tree replacements (UI5 rendering dominates).
+- **Caveat**: loops writing to rows of a bound list still notify the list on each write, matching JSONModel on growing lists ([details](docs/jsonmodel-differences.md#lists-are-told-with-every-write)).
 
 ![SignalModel vs JSONModel Benchmark](docs/benchmark-results.svg)
 
-See the [benchmark documentation](packages/lib/test/benchmark/README.md) for all 24 scenarios, the methodology, and what is and is not measured. The numbers come from one desktop machine; the raw data is in [docs/benchmark-results.json](docs/benchmark-results.json).
+Full methodology and all 24 scenarios: [benchmark documentation](packages/lib/test/benchmark/README.md) · Raw data: [docs/benchmark-results.json](docs/benchmark-results.json).
 
 ### Memory & trade-offs
 
-SignalModel's speedup is a classic **space-time trade-off**, similar to a database index. JSONModel keeps only a flat list of bindings, so writes scan every binding in O(N) time with minimal memory. SignalModel keeps a lightweight `PathSlot`, a subscriber entry, and an ancestor path index per bound path so writes reach only affected bindings in O(1) time.
+SignalModel trades a small amount of memory per bound path for O(1) push updates (the same **space-time trade-off** as a database index):
 
-- **Unbound data and list bindings**: identical heap footprint to JSONModel (3.75 MB for 20,000 rows; ~80 B per list row).
-- **Bound property paths**: ~108 to 333 B extra per binding depending on path depth (~0.6 to 0.8 kB vs ~0.5 kB in JSONModel). A full `Signal.State` is only materialized lazily when `getSignal()` or `createComputed()` accesses that path, and slots are freed when the last binding on a path detaches.
-- **When to prefer JSONModel**: very small models (dozens of bindings) or read-only/write-once models where O(N) `checkUpdate` is already sub-millisecond and minimum RAM matters most.
+- **Unbound data and list bindings**: identical heap to JSONModel (3.75 MB for 20,000 rows; ~80 B per list row).
+- **Bound property paths**: ~108 to 333 B extra per binding depending on depth (~0.6 to 0.8 kB vs ~0.5 kB in JSONModel). `Signal.State` is materialized lazily only for `getSignal()` or `createComputed()`, and slots are freed when the last binding on a path detaches.
+- **When to prefer JSONModel**: very small models (dozens of bindings) or read-only/write-once models where O(N) `checkUpdate` is already sub-millisecond.
 
 ![SignalModel vs JSONModel Memory](docs/memory-results.svg)
 
-Raw memory measurements are in [docs/memory-results.json](docs/memory-results.json), with implementation details in [docs/architecture.md](docs/architecture.md#memory).
+Implementation details: [docs/architecture.md](docs/architecture.md#memory) · Raw data: [docs/memory-results.json](docs/memory-results.json).
 
 ```bash
 npm run bench                                         # CLI, headless
