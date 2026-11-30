@@ -79,6 +79,7 @@ export function detachHeldBinding(binding: Binding, host: HeldBindingHost): void
 }
 
 export interface CheckUpdateHost {
+  model: unknown;
   registry: SignalRegistry;
   getBindings(): FlushableBinding[];
   readPath: (path: string) => unknown;
@@ -97,7 +98,7 @@ export function reconcileCheckUpdate(
   host: CheckUpdateHost,
 ): number {
   if (!asyncMode && host.registry.size > 0) {
-    flushNow();
+    flushNow(host.model);
     // What is still queued then, in a flush that is running: for a binding on an object
     // the only sign of a write below it. Noted before the signals are brought in line,
     // which queues the bindings on computeds without any write.

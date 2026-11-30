@@ -448,4 +448,79 @@ QUnit.module("List Selection Parity", () => {
       );
     },
   );
+
+  QUnit.test("listBinding.refresh(true) fires one change event, like JSONModel", async (assert) => {
+    same(
+      assert,
+      await each(
+        () => ({ rows: [{ on: true }, { on: false }] }),
+        async (model) => {
+          const list = new List({
+            items: {
+              path: "/rows",
+              template: new StandardListItem({ title: "{on}" }),
+            },
+          });
+          list.setModel(model);
+          list.placeAt("qunit-fixture");
+          await settled();
+          const binding = list.getBinding("items");
+          let changes = 0;
+          binding?.attachChange(() => changes++);
+          (model as JSONModel).setProperty("/rows/0/on", false);
+          (model.getData() as { rows: { on: boolean }[] }).rows.push({ on: true });
+          binding?.refresh(true);
+          await settled();
+          list.destroy();
+          return changes;
+        },
+      ),
+    );
+  });
+
+  QUnit.test("treeBinding.refresh() tells queued writes before refreshing", async (assert) => {
+    const model = new SignalModel({
+      label: "old",
+      nodes: [{ text: "a" }],
+    });
+    const order: string[] = [];
+    const prop = model.bindProperty("/label");
+    prop.attachChange(() => order.push(`prop:${String(prop.getValue())}`));
+    const tree = model.bindTree("/nodes");
+    tree.attachChange(() => order.push("tree"));
+
+    model.setProperty("/label", "new");
+    tree.refresh(true);
+    await settled();
+
+    assert.deepEqual(
+      order,
+      ["prop:new", "tree"],
+      "queued property write is delivered before tree refresh",
+    );
+    prop.destroy();
+    tree.destroy();
+    model.destroy();
+  });
+
+  QUnit.test("flushing one model does not flush unrelated SignalModels", async (assert) => {
+    const modelA = new SignalModel({ a: 1 }, { syncUpdates: true });
+    const modelB = new SignalModel({ b: 1 });
+    let bFired = 0;
+    const bindingB = modelB.bindProperty("/b");
+    bindingB.attachChange(() => bFired++);
+    bindingB.initialize();
+    bFired = 0;
+
+    modelB.setProperty("/b", 2);
+    modelA.setProperty("/a", 2);
+    modelA.refresh();
+    assert.strictEqual(bFired, 0, "modelB waits for its own microtask");
+
+    await Promise.resolve();
+    assert.strictEqual(bFired, 1, "modelB is delivered in the microtask");
+    bindingB.destroy();
+    modelA.destroy();
+    modelB.destroy();
+  });
 });

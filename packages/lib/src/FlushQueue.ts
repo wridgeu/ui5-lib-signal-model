@@ -15,67 +15,15 @@ export interface FlushableBinding {
   _ofRows?: boolean;
 }
 
-/**
- * Shared microtask batching queue for all signal-based bindings.
- *
- * Collects pending binding updates and processes them in a single microtask
- * instead of scheduling one microtask per signal change. Multiple signal
- * notifications within the same synchronous block are collapsed into a
- * single checkUpdate per binding.
- *
- * Uses queueMicrotask (not setTimeout) deliberately: microtasks run before
- * the browser paints, so the first rendered frame always shows correct data.
- * JSONModel's bAsyncUpdate uses setTimeout, which can flash one stale frame
- * before the checkUpdate pass runs. See "Microtask vs Macrotask
- * Scheduling" in docs/architecture.md for the full rationale.
- */
-let pendingUpdates = new Map<FlushableBinding, Signal.State<unknown> | Signal.Computed<unknown>>();
-let flushScheduled = false;
-/**
- * The batch being delivered, so that cancelFlush() also reaches the bindings in it. Its
- * bindings wait in a line per model, the next one last; a binding removed from the batch
- * stays in its line and is skipped. The model whose turn it is comes last.
- */
-let running: typeof pendingUpdates | undefined;
-const lines = new Map<unknown, FlushableBinding[]>();
-let turns: unknown[] = [];
-/**
- * For each binding of the running batch, how long the chain of updates is that led to it:
- * one more than that of the binding whose update queued it.
- */
-const chains = new Map<FlushableBinding, number>();
-/** The chain of the binding that is being told */
-let chain = 0;
-let stopped = false;
-/** How deep flushNow() is nested in deliveries of its own */
-let nested = 0;
+type SignalRef = Signal.State<unknown> | Signal.Computed<unknown>;
 
-/** The models of which a list or tree binding has been queued since they last asked */
-const waiting = new Set<unknown>();
-
-/**
- * Whether a write of the model has queued a list or tree binding. The model then tells
- * that write before it returns, as JSONModel tells every write. A list moves its items
- * to other rows when it is told, and an item has to hear of each write with the row it
- * has at that moment: a sap.m.List keeps its selection by that, and a sap.m.Select its
- * entry. No order of telling one list and its rows once for several writes gives what
- * JSONModel gives for all of them.
- */
-export function listWaits(model: unknown): boolean {
-  return waiting.delete(model);
+interface ModelLine {
+  bindings: FlushableBinding[];
+  /** True when new bindings were pushed since the last descending `_order` sort. */
+  dirty: boolean;
 }
 
-/**
- * Delivers what was queued for one binding outside a flush (before it is suspended or
- * written): the error of a change handler is logged, as in a flush.
- */
-export function deliverOne(update: () => void): void {
-  try {
-    update();
-  } catch (e) {
-    logError("SignalModel: checkUpdate failed for binding", e);
-  }
-}
+const place = (binding: FlushableBinding): number => binding._order ?? 0;
 
 /**
  * Logs what a binding threw. A thrown value need not have a string form (an object without
@@ -94,216 +42,293 @@ function logError(message: string, e: unknown): void {
 }
 
 /**
+ * Coordinates microtask-batched and synchronous (`syncUpdates` / `listWaits`) binding flushes.
+ *
+ * Uses queueMicrotask (not setTimeout) deliberately: microtasks run before the browser paints,
+ * so the first rendered frame always shows correct data.
+ */
+class FlushCoordinator {
+  private pending = new Map<FlushableBinding, SignalRef>();
+  private flushScheduled = false;
+  /** Active batch being delivered so cancelFlush() also reaches bindings mid-flush. */
+  private running: Map<FlushableBinding, SignalRef> | undefined;
+  /** Per-model queues of bindings waiting in the active batch (next binding at the end). */
+  private lines = new Map<unknown, ModelLine>();
+  /** Model delivery stack: the model whose turn it is sits at the end. */
+  private turns: unknown[] = [];
+  /** Chain length that led to each binding in the active batch. */
+  private chains = new Map<FlushableBinding, number>();
+  /** Chain length of the binding currently being delivered. */
+  private chain = 0;
+  private stopped = false;
+  /** Nesting depth of re-entrant flushNow(model) calls. */
+  private nested = 0;
+  /** Models that had a list or tree binding queued since they last asked via listWaits(). */
+  private waitingRows = new Set<unknown>();
+  private order = 0;
+
+  nextOrder(): number {
+    return ++this.order;
+  }
+
+  listWaits(model: unknown): boolean {
+    return this.waitingRows.delete(model);
+  }
+
+  scheduleFlush(binding: FlushableBinding, signal: SignalRef): void {
+    if (binding._ofRows) this.waitingRows.add(binding.getModel?.());
+    this.pending.set(binding, signal);
+    this.ensureMicrotask();
+  }
+
+  private ensureMicrotask(): void {
+    if (!this.flushScheduled) {
+      this.flushScheduled = true;
+      queueMicrotask(() => {
+        this.flushScheduled = false;
+        this.flush();
+      });
+    }
+  }
+
+  /**
+   * Moves queued bindings into the active batch. Each model's line is lazily sorted descending
+   * by `_order` on demand instead of splicing on every mid-flush enqueue.
+   */
+  private absorb(batch: Map<FlushableBinding, SignalRef>, onlyModel?: unknown): void {
+    // Handlers that answer every update with a write never come to an end. JSONModel
+    // overflows the stack there, after a thousand or so; a loop would freeze the page
+    // without a word. The length of the chain tells them from handlers that write a lot.
+    if (this.chain >= 10_000) {
+      if (!this.stopped) {
+        this.stopped = true;
+        Log.error(
+          "SignalModel: change handlers keep answering each other, their updates are dropped",
+          undefined,
+          "ui5.model.signal.FlushQueue",
+        );
+      }
+      for (const b of this.pending.keys()) b.watcher?.watch();
+      this.pending.clear();
+      return;
+    }
+
+    const written = new Set<unknown>();
+    for (const [b, s] of this.pending) {
+      const model = b.getModel?.();
+      if (onlyModel !== undefined && model !== onlyModel) continue;
+      this.pending.delete(b);
+      written.add(model);
+      if (!batch.has(b)) {
+        this.chains.set(b, this.chain + 1);
+        let line = this.lines.get(model);
+        if (!line) {
+          line = { bindings: [], dirty: false };
+          this.lines.set(model, line);
+        }
+        line.bindings.push(b);
+        if (line.bindings.length > 1) line.dirty = true;
+      }
+      batch.set(b, s);
+    }
+
+    if (written.size > 0 && onlyModel === undefined) {
+      // The model written first is told first (pushed to the end of `turns` in reverse)
+      this.turns = this.turns.filter((model) => !written.has(model));
+      const first = this.turns.length;
+      for (const model of written) this.turns.splice(first, 0, model);
+    }
+  }
+
+  private popLine(line: ModelLine): FlushableBinding | undefined {
+    if (line.dirty) {
+      // oxlint-disable-next-line unicorn/no-array-sort -- in place on purpose
+      line.bindings.sort((a, b) => place(b) - place(a));
+      line.dirty = false;
+    }
+    return line.bindings.pop();
+  }
+
+  private next(only?: unknown): FlushableBinding | undefined {
+    if (only !== undefined) {
+      const line = this.lines.get(only);
+      return line ? this.popLine(line) : undefined;
+    }
+    while (this.turns.length > 0) {
+      const model = this.turns[this.turns.length - 1];
+      const line = this.lines.get(model);
+      const binding = line ? this.popLine(line) : undefined;
+      if (binding) return binding;
+      this.lines.delete(model);
+      this.turns.pop();
+    }
+    return undefined;
+  }
+
+  private flush(onlyModel?: unknown): void {
+    this.running = new Map();
+    try {
+      this.deliver(this.running, onlyModel);
+    } finally {
+      this.running = undefined;
+      this.lines.clear();
+      if (onlyModel === undefined) {
+        this.waitingRows.clear();
+      } else {
+        this.waitingRows.delete(onlyModel);
+      }
+      this.turns = [];
+      this.chains.clear();
+      this.chain = 0;
+      this.stopped = false;
+      // If a handler queued updates for another model while flushing onlyModel, ensure the
+      // microtask will still deliver them.
+      if (this.pending.size > 0) this.ensureMicrotask();
+    }
+  }
+
+  private deliver(batch: Map<FlushableBinding, SignalRef>, model?: unknown): void {
+    // Of the handler that made the write, when this runs inside one
+    const outer = this.chain;
+    try {
+      this.tell(batch, model);
+    } finally {
+      this.chain = outer;
+    }
+  }
+
+  private tell(batch: Map<FlushableBinding, SignalRef>, model?: unknown): void {
+    for (;;) {
+      // Also what the update before has queued: in this flush, not in the next
+      if (this.pending.size > 0) this.absorb(batch, model);
+      const b = this.next(model);
+      if (!b) return;
+      // A binding destroyed or re-subscribed by an earlier update has been removed from the
+      // batch by cancelFlush(): its queued signal is no longer the one it shows.
+      const s = batch.get(b);
+      if (!s) continue;
+      // Delivered from here on: cancelFlush() no longer finds it queued
+      batch.delete(b);
+      this.chain = this.chains.get(b) ?? 0;
+      this.chains.delete(b);
+      let value: unknown;
+      let readFailed = false;
+      try {
+        value = s.get();
+      } catch (e) {
+        readFailed = true;
+        logError("SignalModel: signal read failed during flush", e);
+      }
+      // Always re-arm watcher before checkUpdate (and even if s.get() threw)
+      // so the binding can recover on subsequent dependency changes.
+      b.watcher?.watch();
+      if (readFailed) continue;
+      try {
+        if (b._checkUpdateFromSignal) {
+          b._checkUpdateFromSignal(value);
+        } else {
+          b.checkUpdate();
+        }
+      } catch (e) {
+        logError("SignalModel: checkUpdate failed for binding", e);
+      }
+    }
+  }
+
+  flushNow(model?: unknown): void {
+    if (!this.running) {
+      if (this.pending.size > 0) this.flush(model);
+      return;
+    }
+    // Every handler that writes adds a level, and the stack holds only so many: beyond this
+    // depth a write returns, and its updates follow when the handlers above it return
+    if (!model || this.nested >= 500) return;
+    this.nested++;
+    try {
+      this.deliver(this.running, model);
+    } finally {
+      this.nested--;
+    }
+  }
+
+  isFlushing(): boolean {
+    return this.running !== undefined && this.chain < 9000;
+  }
+
+  isQueued(binding: FlushableBinding): boolean {
+    return this.pending.has(binding) || !!this.running?.has(binding);
+  }
+
+  cancelFlush(binding: FlushableBinding): boolean {
+    let queued = this.pending.delete(binding);
+    if (this.running?.delete(binding)) queued = true;
+    // The watcher of a computed notifies once per watch(): without the delivery that would
+    // have armed it again, it would stay silent for good
+    if (queued) binding.watcher?.watch();
+    return queued;
+  }
+}
+
+const coordinator = new FlushCoordinator();
+
+/**
+ * Whether a write of the model has queued a list or tree binding. The model then tells
+ * that write before it returns, as JSONModel tells every write.
+ */
+export function listWaits(model: unknown): boolean {
+  return coordinator.listWaits(model);
+}
+
+/**
+ * Delivers what was queued for one binding outside a flush (before it is suspended or
+ * written): the error of a change handler is logged, as in a flush.
+ */
+export function deliverOne(update: () => void): void {
+  try {
+    update();
+  } catch (e) {
+    logError("SignalModel: checkUpdate failed for binding", e);
+  }
+}
+
+/**
  * Enqueue a binding for batched update in the next microtask.
  *
  * @param binding - The binding to schedule for update.
  * @param signal - The signal that triggered the change.
  * @since 0.1.0
  */
-export function scheduleFlush(
-  binding: FlushableBinding,
-  signal: Signal.State<unknown> | Signal.Computed<unknown>,
-): void {
-  if (binding._ofRows) waiting.add(binding.getModel?.());
-  pendingUpdates.set(binding, signal);
-  if (!flushScheduled) {
-    flushScheduled = true;
-    queueMicrotask(() => {
-      flushScheduled = false;
-      flush();
-    });
-  }
+export function scheduleFlush(binding: FlushableBinding, signal: SignalRef): void {
+  coordinator.scheduleFlush(binding, signal);
 }
-
-let order = 0;
 
 /**
  * The place of a binding among all bindings, taken when it gets its first change handler:
  * the order in which JSONModel checks them.
  */
 export function nextOrder(): number {
-  return ++order;
-}
-
-const place = (binding: FlushableBinding): number => binding._order ?? 0;
-
-/**
- * Takes what is queued into the running batch, as JSONModel would have told it: the
- * bindings of a model in the order in which they got their first change handler, and a
- * model that a change handler writes to before the rest of the others. Controls rely on
- * it: a sap.m.MultiComboBox that hears of its items before its selected keys, or before
- * the keys a handler has just set, writes the old keys back.
- */
-function absorb(batch: typeof pendingUpdates): void {
-  const fresh = new Set<FlushableBinding[]>();
-  const written = new Set<unknown>();
-  // Handlers that answer every update with a write never come to an end. JSONModel
-  // overflows the stack there, after a thousand or so; a loop would freeze the page
-  // without a word. The length of the chain tells them from handlers that write a lot.
-  if (chain >= 10_000) {
-    if (!stopped) {
-      stopped = true;
-      Log.error(
-        "SignalModel: change handlers keep answering each other, their updates are dropped",
-        undefined,
-        "ui5.model.signal.FlushQueue",
-      );
-    }
-    for (const b of pendingUpdates.keys()) b.watcher?.watch();
-    pendingUpdates.clear();
-    return;
-  }
-  for (const [b, s] of pendingUpdates) {
-    const model = b.getModel?.();
-    written.add(model);
-    if (!batch.has(b)) {
-      chains.set(b, chain + 1);
-      let line = lines.get(model);
-      if (!line) {
-        lines.set(model, (line = []));
-        fresh.add(line);
-      }
-      if (fresh.has(line)) {
-        line.push(b);
-      } else {
-        let low = 0;
-        let high = line.length;
-        while (low < high) {
-          const middle = (low + high) >> 1;
-          if (place(line[middle]) > place(b)) low = middle + 1;
-          else high = middle;
-        }
-        line.splice(low, 0, b);
-      }
-    }
-    batch.set(b, s);
-  }
-  // oxlint-disable-next-line unicorn/no-array-sort -- in place on purpose
-  for (const line of fresh) line.sort((a, b) => place(b) - place(a));
-  // The model written first is told first
-  turns = turns.filter((model) => !written.has(model));
-  const first = turns.length;
-  for (const model of written) turns.splice(first, 0, model);
-  pendingUpdates.clear();
+  return coordinator.nextOrder();
 }
 
 /**
- * The next binding of the model whose turn it is.
- *
- * @param only - Inside a write: the model written to, as JSONModel's write checks the
- *   bindings of its own model and leaves those of the others to the round that runs
- */
-function next(only?: unknown): FlushableBinding | undefined {
-  if (only) return lines.get(only)?.pop();
-  while (turns.length > 0) {
-    const model = turns[turns.length - 1];
-    const binding = lines.get(model)?.pop();
-    if (binding) return binding;
-    lines.delete(model);
-    turns.pop();
-  }
-  return undefined;
-}
-
-function flush(): void {
-  running = new Map();
-  try {
-    deliver(running);
-  } finally {
-    running = undefined;
-    lines.clear();
-    waiting.clear();
-    turns = [];
-    chains.clear();
-    chain = 0;
-    stopped = false;
-  }
-}
-
-function deliver(batch: typeof pendingUpdates, model?: unknown): void {
-  // Of the handler that made the write, when this runs inside one
-  const outer = chain;
-  try {
-    tell(batch, model);
-  } finally {
-    chain = outer;
-  }
-}
-
-function tell(batch: typeof pendingUpdates, model?: unknown): void {
-  for (;;) {
-    // Also what the update before has queued: in this flush, not in the next
-    if (pendingUpdates.size > 0) absorb(batch);
-    const b = next(model);
-    if (!b) return;
-    // A binding destroyed or re-subscribed by an earlier update has been removed from the
-    // batch by cancelFlush(): its queued signal is no longer the one it shows.
-    const s = batch.get(b);
-    if (!s) continue;
-    // Delivered from here on: cancelFlush() no longer finds it queued
-    batch.delete(b);
-    chain = chains.get(b) ?? 0;
-    chains.delete(b);
-    let value: unknown;
-    let readFailed = false;
-    try {
-      value = s.get();
-    } catch (e) {
-      readFailed = true;
-      logError("SignalModel: signal read failed during flush", e);
-    }
-    // Always re-arm watcher before checkUpdate (and even if s.get() threw)
-    // so the binding can recover on subsequent dependency changes.
-    b.watcher?.watch();
-    if (readFailed) continue;
-    try {
-      if (b._checkUpdateFromSignal) {
-        b._checkUpdateFromSignal(value);
-      } else {
-        b.checkUpdate();
-      }
-    } catch (e) {
-      logError("SignalModel: checkUpdate failed for binding", e);
-    }
-  }
-}
-
-/**
- * Delivers the queued updates now. Used before all bindings of a model
- * check themselves (refresh), so that no update is delivered after that check. Does nothing
- * while a flush is running.
- *
- * @param model - A model that delivers inside its writes: also while a flush is running,
- *   as the write of a change handler is delivered in JSONModel, to its own bindings.
+ * Delivers queued updates immediately. When `model` is provided, only that model's bindings
+ * are flushed (leaving other models' queued updates untouched for their own flush/microtask).
  */
 export function flushNow(model?: unknown): void {
-  if (!running) {
-    if (pendingUpdates.size > 0) flush();
-    return;
-  }
-  // Every handler that writes adds a level, and the stack holds only so many: beyond this
-  // depth a write returns, and its updates follow when the handlers above it return
-  if (!model || nested >= 500) return;
-  nested++;
-  try {
-    deliver(running, model);
-  } finally {
-    nested--;
-  }
+  coordinator.flushNow(model);
 }
 
 /**
  * Whether bindings are being told right now, so that the write of a control reaches those
- * that are told after it. Not at the end of a chain that is about to be stopped: there
- * each goes to its timer, as in JSONModel, which gets through a chain of any length that way.
+ * that are told after it.
  */
 export function isFlushing(): boolean {
-  return running !== undefined && chain < 9000;
+  return coordinator.isFlushing();
 }
 
 /** Whether an update is queued for the binding. */
 export function isQueued(binding: FlushableBinding): boolean {
-  return pendingUpdates.has(binding) || !!running?.has(binding);
+  return coordinator.isQueued(binding);
 }
 
 /**
@@ -314,12 +339,7 @@ export function isQueued(binding: FlushableBinding): boolean {
  * @since 0.1.0
  */
 export function cancelFlush(binding: FlushableBinding): boolean {
-  let queued = pendingUpdates.delete(binding);
-  if (running?.delete(binding)) queued = true;
-  // The watcher of a computed notifies once per watch(): without the delivery that would
-  // have armed it again, it would stay silent for good
-  if (queued) binding.watcher?.watch();
-  return queued;
+  return coordinator.cancelFlush(binding);
 }
 
 /**

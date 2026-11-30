@@ -863,6 +863,7 @@ export default class SignalModel<T extends object = Record<string, unknown>> ext
     this._writes++;
     this._mayHoldUndefined = true;
     return reconcileCheckUpdate(forceUpdate, asyncMode, {
+      model: this,
       registry: this.registry,
       getBindings: () => asInternal(this).getBindings(),
       readPath: this._readPath,

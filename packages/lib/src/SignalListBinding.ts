@@ -404,7 +404,10 @@ export default class SignalListBinding extends ClientListBinding {
   override refresh(forceUpdate?: boolean): void {
     // As JSONModel: a suspended binding does nothing unless forced
     if (this.isSuspended() && !forceUpdate) return;
-    // As filter(): the event is fired at once
+    // Cancel this binding before flushing when forced so it fires once (in super.refresh)
+    // instead of twice (once in flushNow and once in super.refresh)
+    if (forceUpdate) cancelFlush(this);
+    // As filter(): queued writes of other bindings are told before this refresh fires
     flushNow(this.oModel);
     if (this._subscribedPath) {
       this.oModel._syncSignals(this._subscribedPath);
