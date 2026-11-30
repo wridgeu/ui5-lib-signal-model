@@ -290,7 +290,7 @@ Why that is, what it costs and how to split a computed: [Computed Signals: Re-Ev
 
 ## Configuration Modes
 
-By default `setProperty` returns `false` for nonexistent parent paths, as in JSONModel. Three options extend this behavior. Two of them control a level of the path each; the third (`observe`) is JSONModel's `bObserve`:
+By default `setProperty` returns `false` for nonexistent parent paths, as in JSONModel. Two options extend this behavior, each for one level of the path; a third (`observe`) is JSONModel's `bObserve`:
 
 ```
 model.setProperty("/a/b/c", value)
@@ -310,7 +310,7 @@ model.setProperty("/a/b/c", value)
 | `false`           | `true`            | `false`        | `false`                     | Typed schemas                    |
 | `true`            | `true`            | creates it     | `false`                     | Scaffold structure, guard leaves |
 
-All other APIs (`setData`, `getData`, `getProperty`, `bindProperty`, `bindList`, `bindTree`) behave identically regardless of configuration.
+All other APIs (`setData`, `getData`, `getProperty`, `bindProperty`, `bindList`, `bindTree`) behave the same with and without these two options.
 
 ### Synchronous Updates
 
@@ -364,7 +364,7 @@ model.mergeProperty("/customer", { age: 30 });
 
 `setData(partial, true)` uses the same merge logic starting at the root. `mergeProperty("/", partial)` delegates to `setData(partial, true)` internally. Below the root, `mergeProperty` merges only two arrays or two plain objects, like that merge does with the values inside the data. Any other combination (a `Date`, a class instance, an array into an object) replaces the value, as `setProperty` does.
 
-A sorted, filtered or grouped list sorts and filters again after a merge that changed one of its rows, as it does with JSONModel. That holds for a list on the path the merge reached. A list without extended change detection on another array of the same row objects, like a computed that filters those rows, does not notice the merge: call `refresh(true)` on its binding, or bind the list with a `key` (see [the differences](../../docs/jsonmodel-differences.md)). A plain `setProperty` on a row does not make a list binding without extended change detection sort again, in either model; call `refresh(true)` on the list binding for that.
+A sorted, filtered or grouped list sorts and filters again after a merge that changed one of its rows, as it does with JSONModel. That holds for a list on the path the merge reached. A list without extended change detection on another array of the same row objects, like a computed that filters those rows, does not notice the merge: call `refresh(true)` on its binding (see [the differences](../../docs/jsonmodel-differences.md)). A plain `setProperty` on a row does not make a list binding without extended change detection sort again, in either model; call `refresh(true)` on the list binding for that.
 
 ## API
 

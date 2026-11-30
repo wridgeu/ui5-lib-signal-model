@@ -281,7 +281,7 @@ With 24 intervals at 95%, about one is expected to miss the true value by chance
 
 **A write without bindings:**
 
-1,000 `setProperty` calls on a model without bindings take 75 µs, 1.30x faster than JSONModel (1.29x-1.31x). They took 63 µs before the review fixes of this version: every write now checks that its path does not lead into a prototype, which costs about 10 ns per call. With bindings that is not measurable.
+500 `setProperty` calls on a model without bindings take 75 µs, 1.30x faster than JSONModel (1.29x-1.31x). They took 63 µs before the review fixes of this version: every write now checks that its path does not lead into a prototype, which costs about 10 ns per call. With bindings that is not measurable.
 
 **Computed signals:**
 

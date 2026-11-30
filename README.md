@@ -52,7 +52,7 @@ const model = new SignalModel({ customer: { name: "Alice", age: 28 }, orders: []
 // Works with standard XML view bindings: {/customer/name}, {/orders}, etc.
 ```
 
-For the full API reference, usage examples, computed signals, and configuration options, see the **[library documentation](packages/lib/README.md)**. The nine places where it differs from JSONModel on purpose, each with what to do about it, are in [Differences from JSONModel](docs/jsonmodel-differences.md); the internals are in the [architecture notes](docs/architecture.md).
+For the full API reference, usage examples, computed signals, and configuration options, see the **[library documentation](packages/lib/README.md)**. The eleven places where it differs from JSONModel on purpose, each with what to do about it, are in [Differences from JSONModel](docs/jsonmodel-differences.md); the internals are in the [architecture notes](docs/architecture.md).
 
 ## Demo
 
@@ -112,7 +112,7 @@ npm run clean  # remove dist and .ui5 caches
 
 ### Benchmark
 
-A self-contained benchmark suite compares SignalModel vs JSONModel across 24 scenarios on OpenUI5 1.154.0. Each number is the time from a model write until UI5 has re-rendered the affected controls; browser layout and paint are not included. The largest difference is 2,000 consecutive synchronous `setProperty` calls on a model with 2,000 bindings: ~17 ms instead of ~1.0 s (**59x faster**, 95% CI 59x-60x), because JSONModel checks every binding on every call. That holds for writes that reach no list: a loop of writes to the rows of a list costs about what it costs with JSONModel (see [the differences](docs/jsonmodel-differences.md#lists-are-told-with-every-write)). With `bAsyncUpdate`, the mitigation UI5 recommends, JSONModel does the same work in ~17 ms, the same as SignalModel within the measurement. Across all 24 scenarios, SignalModel is faster in 19 (in three of them, `setData` replace, a full deep merge and one of the two full `bAsyncUpdate` batches, by 1-4%) and not clearly different in 5 (replacing a list, table, grid table or tree, where rendering dominates, and the other full `bAsyncUpdate` batch). None is slower.
+A self-contained benchmark suite compares SignalModel vs JSONModel across 24 scenarios on OpenUI5 1.154.0. Each number is the time from a model write until UI5 has re-rendered the affected controls; browser layout and paint are not included. The largest difference is 2,000 consecutive synchronous `setProperty` calls on a model with 2,000 bindings: ~17 ms instead of ~1.0 s (**59x faster**, 95% CI 59x-60x), because JSONModel checks every binding on every call. That holds for writes that reach no list. A loop of writes to the rows of a list checks the list at every write: with a growing list it costs about what it costs with JSONModel (see [the differences](docs/jsonmodel-differences.md#lists-are-told-with-every-write)). With `bAsyncUpdate`, the mitigation UI5 recommends, JSONModel does the same work in ~17 ms, the same as SignalModel within the measurement. Across all 24 scenarios, SignalModel is faster in 19 (in three of them, `setData` replace, a full deep merge and one of the two full `bAsyncUpdate` batches, by 1-4%) and not clearly different in 5 (replacing a list, table, grid table or tree, where rendering dominates, and the other full `bAsyncUpdate` batch). None is slower.
 
 ![SignalModel vs JSONModel Benchmark](docs/benchmark-results.svg)
 
