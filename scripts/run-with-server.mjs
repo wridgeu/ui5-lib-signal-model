@@ -31,7 +31,16 @@ const serverScript = getArg("--server-script") || "start:lib";
 const testScript = getArg("--test-script") || "wdio:qunit";
 const testBaseUrl = getArg("--test-base-url");
 
-async function waitForServer(url, serverProc, maxAttempts = 60) {
+async function isReachable(url) {
+  try {
+    const res = await fetch(url);
+    return res.ok;
+  } catch {
+    return false;
+  }
+}
+
+async function waitForServer(url, serverProc, getDetectedUrl, waitForDetected, maxAttempts = 60) {
   let exitCode = null;
   let exitSignal = null;
   serverProc.once("exit", (code, signal) => {
@@ -44,13 +53,13 @@ async function waitForServer(url, serverProc, maxAttempts = 60) {
         `Server exited before becoming ready (code=${exitCode ?? serverProc.exitCode}, signal=${exitSignal ?? serverProc.signalCode})`,
       );
     }
-    try {
-      const res = await fetch(url);
-      if (res.ok) return;
-    } catch {}
+    const targetUrl = getDetectedUrl() || (waitForDetected ? null : url);
+    if (targetUrl && (await isReachable(targetUrl))) {
+      return targetUrl;
+    }
     await new Promise((r) => setTimeout(r, 1000));
   }
-  throw new Error(`Server not ready at ${url} after ${maxAttempts}s`);
+  throw new Error(`Server not ready at ${getDetectedUrl() || url} after ${maxAttempts}s`);
 }
 
 /**
@@ -113,6 +122,9 @@ function spawnNpm(npmArgs, options) {
     : spawn("npm", npmArgs, options);
 }
 
+const portOccupied = await isReachable(readyUrl);
+let detectedUrl = null;
+
 const server = spawnNpm(["run", serverScript], {
   stdio: "pipe",
   // On Unix/macOS, create a process group so killProcessTree can send
@@ -121,6 +133,12 @@ const server = spawnNpm(["run", serverScript], {
   detached: !isWin,
 });
 
+server.stdout.on("data", (chunk) => {
+  const match = /URL:\s*(https?:\/\/\S+)/.exec(chunk.toString());
+  if (match) {
+    detectedUrl = match[1].replace(/\/$/, "");
+  }
+});
 server.stdout.pipe(process.stdout);
 server.stderr.pipe(process.stderr);
 
@@ -137,14 +155,15 @@ process.once("SIGINT", onSignal);
 process.once("SIGTERM", onSignal);
 
 try {
-  await waitForServer(readyUrl, server);
+  const actualUrl = await waitForServer(readyUrl, server, () => detectedUrl, portOccupied);
+  const effectiveBaseUrl = testBaseUrl || actualUrl;
 
   const testArgs = ["run", testScript];
   if (testBaseUrl) {
     testArgs.push("--", `--baseUrl=${testBaseUrl}`);
   }
 
-  const testEnv = testBaseUrl ? { ...process.env, TEST_BASE_URL: testBaseUrl } : process.env;
+  const testEnv = { ...process.env, TEST_BASE_URL: effectiveBaseUrl };
   const test = spawnNpm(testArgs, {
     stdio: "inherit",
     env: testEnv,
