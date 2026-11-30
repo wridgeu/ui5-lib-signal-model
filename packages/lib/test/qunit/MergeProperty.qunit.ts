@@ -176,4 +176,56 @@ QUnit.module("mergeProperty", () => {
     assert.strictEqual(results[1], '{"z":0,"b":2,"a":1}');
     assert.strictEqual(results[1], results[0], "same data as JSONModel");
   });
+
+  QUnit.test(
+    "single-row mergeProperty does not trigger ECD change from another row's object key",
+    async (assert) => {
+      const model = new SignalModel<Record<string, unknown>>({
+        list: [{ name: {} }, { v: 1 }],
+      });
+      const listBinding = model.bindList("/list");
+      listBinding.enableExtendedChangeDetection(false, "name", {});
+      let changes = 0;
+      listBinding.attachChange(() => {
+        changes++;
+      });
+      listBinding.getContexts();
+      changes = 0;
+
+      model.mergeProperty("/list/1", { v: 1, extra: 2 });
+      await Promise.resolve();
+
+      assert.strictEqual(
+        changes,
+        0,
+        "merging row 1 must not re-fire because row 0 has an object key",
+      );
+      listBinding.destroy();
+      model.destroy();
+    },
+  );
+
+  QUnit.test("mergeProperty with an equal class instance fires no tree change", async (assert) => {
+    class Point {
+      x: number;
+      constructor(x: number) {
+        this.x = x;
+      }
+    }
+    const model = new SignalModel<Record<string, unknown>>({
+      zero: { at: new Point(1) },
+    });
+    const treeBinding = model.bindTree("/");
+    let changes = 0;
+    treeBinding.attachChange(() => {
+      changes++;
+    });
+
+    model.mergeProperty("/zero", { at: new Point(1) });
+    await Promise.resolve();
+
+    assert.strictEqual(changes, 0, "equal class instance is no change");
+    treeBinding.destroy();
+    model.destroy();
+  });
 });
