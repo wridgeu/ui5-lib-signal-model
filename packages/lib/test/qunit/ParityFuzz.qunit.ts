@@ -267,7 +267,7 @@ function createParents(json: JSONModel, path: string): boolean {
 function isNewLeaf(model: AnyModel, path: string): boolean {
   const cut = path.lastIndexOf("/");
   const parent = model.getProperty(path.slice(0, cut) || "/") as unknown;
-  return isContainer(parent) && !(path.slice(cut + 1) in parent);
+  return isContainer(parent) && !Object.hasOwn(parent, path.slice(cut + 1));
 }
 
 /** JSONModel's merge descends only into two arrays or two plain objects. */

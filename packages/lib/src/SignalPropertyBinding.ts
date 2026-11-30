@@ -4,7 +4,7 @@ import type Context from "sap/ui/model/Context";
 import deepEqual from "sap/base/util/deepEqual";
 import { Signal } from "signal-polyfill";
 import type SignalModel from "./SignalModel";
-import { scheduleFlush, cancelFlush, isQueued, teardownWatcher } from "./FlushQueue";
+import { scheduleFlush, cancelFlush, deliverOne, isQueued, teardownWatcher } from "./FlushQueue";
 
 // Runtime properties/methods not exposed by @openui5/types.
 // setValue and initialize are @ui5-protected on PropertyBinding and don't need casting.
@@ -192,7 +192,7 @@ export default class SignalPropertyBinding extends ClientPropertyBinding {
 
   /** As in JSONModel, a write from before is told before the binding is suspended. */
   override suspend(): void {
-    if (cancelFlush(this)) this._hear();
+    if (cancelFlush(this)) deliverOne(() => this._hear());
     super.suspend();
   }
 
@@ -207,7 +207,7 @@ export default class SignalPropertyBinding extends ClientPropertyBinding {
     }
     // A write the binding has not heard of yet is told first, as JSONModel has done by
     // now: the value is compared with what the binding shows
-    if (cancelFlush(this)) this._hear();
+    if (cancelFlush(this)) deliverOne(() => this._hear());
 
     if (!this._same(self, value)) {
       if (this.oModel.setProperty(self.sPath, value, self.oContext, true)) {

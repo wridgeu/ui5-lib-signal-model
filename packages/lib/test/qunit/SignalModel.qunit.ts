@@ -2323,5 +2323,38 @@ QUnit.module(
       assert.strictEqual(events, 1, "another time");
       model.destroy();
     });
+
+    QUnit.test("a handler that throws does not take away the write of its binding", (assert) => {
+      const model = new SignalModel<Record<string, unknown>>({ n: "old", m: "old" });
+      const binding = model.bindProperty("/n");
+      binding.initialize();
+      binding.attachChange(() => {
+        throw new Error("handler");
+      });
+      model.setProperty("/n", "server");
+      binding.setValue("typed");
+      assert.strictEqual(model.getProperty("/n"), "typed");
+      const other = model.bindProperty("/m");
+      other.initialize();
+      other.attachChange(() => {
+        throw new Error("handler");
+      });
+      model.setProperty("/m", "server");
+      other.suspend();
+      assert.ok(other.isSuspended(), "suspended");
+      model.destroy();
+    });
+
+    QUnit.test("strictLeafCheck refuses a name the object only inherits", (assert) => {
+      const model = new SignalModel<Record<string, unknown>>(
+        { a: { b: 1 }, list: [1] },
+        { strictLeafCheck: true },
+      );
+      assert.notOk(model.setProperty("/a/toString", 1));
+      assert.notOk(Object.hasOwn(model.getProperty("/a") as object, "toString"));
+      assert.ok(model.setProperty("/a/b", 2));
+      assert.ok(model.setProperty("/list/length", 0));
+      model.destroy();
+    });
   },
 );

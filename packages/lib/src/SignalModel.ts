@@ -145,6 +145,26 @@ function toQuery(parameters: Record<string, unknown> | unknown[]): string {
 }
 
 /**
+ * The text of a response in the charset its Content-Type names, as XMLHttpRequest reads
+ * it: Response.text() takes everything for UTF-8.
+ */
+async function bodyText(response: Response): Promise<string> {
+  const charset = /charset\s*=\s*"?([^;"\s]+)/i.exec(
+    response.headers.get("Content-Type") ?? "",
+  )?.[1];
+  if (!charset || /^utf-?8$/i.test(charset)) return response.text();
+  const bytes = await response.arrayBuffer();
+  let decoder: TextDecoder;
+  try {
+    decoder = new TextDecoder(charset);
+  } catch {
+    // A label the browser does not know
+    decoder = new TextDecoder();
+  }
+  return decoder.decode(bytes);
+}
+
+/**
  * Reactive UI5 model using TC39 Signals for push-based change notification.
  * Drop-in replacement for JSONModel.
  *
@@ -520,7 +540,7 @@ export default class SignalModel<T extends object = Record<string, unknown>> ext
       response = Promise.reject(error);
     }
     const importPromise = response
-      .then(async (res) => parse(res.status, res.statusText, await res.text()))
+      .then(async (res) => parse(res.status, res.statusText, await bodyText(res)))
       .catch((error: unknown) => {
         if (typeof error === "object" && error !== null && "statusCode" in error) throw error;
         // A failure of the request itself, also while the body is read. An abort rejects
@@ -541,6 +561,12 @@ export default class SignalModel<T extends object = Record<string, unknown>> ext
       importPromise.then(
         (data) => {
           if (asInternal(this).bDestroyed) return never();
+          // Aborted while it waited for an earlier load
+          if (abortSignal?.aborted) {
+            const aborted = noResponse("abort");
+            fail(aborted);
+            return Promise.reject(aborted);
+          }
           succeed(data);
           return undefined;
         },
@@ -770,7 +796,9 @@ export default class SignalModel<T extends object = Record<string, unknown>> ext
       parent = created;
     }
 
-    if (this.strictLeafCheck && !(propertyName in parent)) {
+    // Not `in`: a name the object only inherits (toString) is no property of the data. A
+    // primitive as parent is left to the assignment, which throws.
+    if (this.strictLeafCheck && Object(parent) === parent && !Object.hasOwn(parent, propertyName)) {
       // Objects that autoCreatePaths created on the way are there
       this._told();
       return false;
@@ -1656,6 +1684,7 @@ export default class SignalModel<T extends object = Record<string, unknown>> ext
   private _dropUndefined(root: object, path: string): boolean {
     const keys: string[] = [];
     let noticed = false;
+    let lists: Map<string, SignalListBinding[]> | undefined;
     const changed = (node: object, shorter: boolean): void => {
       noticed = true;
       if (this.registry.size === 0) return;
@@ -1666,8 +1695,13 @@ export default class SignalModel<T extends object = Record<string, unknown>> ext
       // Not _onRowChange(): the rows have changed already, a copy would be of the new ones.
       // The root is no row of any list.
       if (shorter || (!Array.isArray(node) && at !== "/")) {
-        for (const binding of this._listBindings) {
-          if (binding._isAbove(shorter ? `${at}/` : at)) binding._rowChanged = true;
+        // By path, not every list of the model for each node
+        lists ??= this._listsByPath();
+        const full = shorter ? `${at}/` : at;
+        for (let slash = 0; slash !== -1; slash = full.indexOf("/", slash + 1)) {
+          for (const binding of lists.get(full.substring(0, slash + 1)) ?? []) {
+            binding._rowChanged = true;
+          }
         }
       }
       this.registry.set(at, node);

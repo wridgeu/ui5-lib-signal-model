@@ -6,7 +6,14 @@ import deepExtend from "sap/base/util/deepExtend";
 import extend from "sap/base/util/extend";
 import { Signal } from "signal-polyfill";
 import type SignalModel from "./SignalModel";
-import { scheduleFlush, cancelFlush, flushNow, isQueued, teardownWatcher } from "./FlushQueue";
+import {
+  scheduleFlush,
+  cancelFlush,
+  flushNow,
+  isQueued,
+  teardownWatcher,
+  deliverOne,
+} from "./FlushQueue";
 
 // Runtime properties/methods not exposed by @openui5/types.
 // getResolvedPath, isRelative are on the public API and don't need casting.
@@ -187,7 +194,7 @@ export default class SignalListBinding extends ClientListBinding {
 
   /** As in JSONModel, a write from before is told before the binding is suspended. */
   override suspend(): void {
-    if (cancelFlush(this)) this.checkUpdate();
+    if (cancelFlush(this)) deliverOne(() => this.checkUpdate());
     super.suspend();
   }
 

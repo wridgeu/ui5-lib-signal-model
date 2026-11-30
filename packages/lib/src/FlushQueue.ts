@@ -66,6 +66,18 @@ export function listWaits(model: unknown): boolean {
 }
 
 /**
+ * Delivers what was queued for one binding outside a flush (before it is suspended or
+ * written): the error of a change handler is logged, as in a flush.
+ */
+export function deliverOne(update: () => void): void {
+  try {
+    update();
+  } catch (e) {
+    logError("SignalModel: checkUpdate failed for binding", e);
+  }
+}
+
+/**
  * Logs what a binding threw. A thrown value need not have a string form (an object without
  * prototype), and an error out of the logging would end the round for all other bindings.
  */

@@ -759,6 +759,7 @@ QUnit.module("loadData", () => {
       Promise.resolve({
         status: 200,
         statusText: "OK",
+        headers: new Headers(),
         text: () => Promise.reject(new DOMException("Aborted", "AbortError")),
       } as Response);
     const model = new SignalModel<Record<string, unknown>>();
@@ -1277,6 +1278,63 @@ QUnit.module("loadData", () => {
     assert.strictEqual(error.message, "error");
     assert.strictEqual(error.statusCode, 0);
     assert.strictEqual(failed, 1, "requestFailed");
+    model.destroy();
+  });
+
+  QUnit.test("a response in another charset is read in that charset", async (assert) => {
+    const original = globalThis.fetch;
+    // {"t":"ä"} in Latin-1
+    const bytes = Uint8Array.of(0x7b, 0x22, 0x74, 0x22, 0x3a, 0x22, 0xe4, 0x22, 0x7d);
+    globalThis.fetch = () =>
+      Promise.resolve(
+        new Response(bytes, {
+          headers: { "Content-Type": "application/json;charset=iso-8859-1" },
+        }),
+      );
+    const model = new SignalModel<Record<string, unknown>>({});
+    try {
+      await model.loadData("latin1.json");
+    } finally {
+      globalThis.fetch = original;
+    }
+    assert.strictEqual(model.getProperty("/t"), "\u00e4");
+    model.destroy();
+  });
+
+  QUnit.test("a load aborted while it waits for an earlier one fails", async (assert) => {
+    const original = globalThis.fetch;
+    let release: (response: Response) => void = () => {};
+    let calls = 0;
+    globalThis.fetch = () =>
+      calls++ === 0
+        ? new Promise<Response>((resolve) => (release = resolve))
+        : Promise.resolve(new Response('{"second":1}'));
+    const model = new SignalModel<Record<string, unknown>>({});
+    const controller = new AbortController();
+    try {
+      const first = model.loadData("a.json");
+      const second = model.loadData(
+        "b.json",
+        undefined,
+        true,
+        "GET",
+        true,
+        false,
+        undefined,
+        controller.signal,
+      );
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      controller.abort();
+      release(new Response('{"first":1}'));
+      await first;
+      await second.then(
+        () => assert.ok(false, "resolved"),
+        (error: { statusText: string }) => assert.strictEqual(error.statusText, "abort"),
+      );
+    } finally {
+      globalThis.fetch = original;
+    }
+    assert.deepEqual(model.getData(), { first: 1 });
     model.destroy();
   });
 });
