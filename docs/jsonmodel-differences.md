@@ -80,7 +80,17 @@ The setter of a control is affected too: see [A control setter right after a mod
 
 ### Lists are told with every write
 
-A write that reaches a list or tree binding is told before it returns, with everything that was queued until then, as JSONModel tells every write. It reaches such a binding when it is made at the binding's path, above it or below it, so a write to a field of a row counts, and when it changes what a computed returns that the binding is on. Only bindings with a change handler count, which every bound aggregation of a control has; a relative binding without its context is on no path. A write that reaches none, like a field of a form, is collected as described above, and is told with the next write that reaches one. Change handlers that such a write runs are followed inside it, with the limit of 500 levels that [`syncUpdates`](#syncupdates-bindings-update-inside-the-write) has.
+A write that reaches a list or tree binding is told before it returns, with everything that was queued until then, as JSONModel tells every write. It reaches such a binding when it is made at the binding's path, above it or below it, so a write to a field of a row counts, and when it changes what a computed returns that the binding is on. Only bindings with a change handler count, which every bound aggregation of a control has; a relative binding without its context is on no path. A write that reaches none, like a field of a form, is collected as described above, and is told with the next write that reaches one. The two are then told together, in the order of the bindings and not of the writes:
+
+```js
+// A sap.ui.table.Table: rows bound to /rows, then selectedIndex bound to /selected
+model.setProperty("/selected", 0); // collected
+model.setProperty("/rows", fewerRows); // tells both: the rows first, then the index
+// The table selects row 0. With JSONModel it has selected row 0 inside the first write,
+// and clears the selection when the number of its rows changes: /selected is -1.
+```
+
+Write the rows first, or create the model with `syncUpdates`. Change handlers that such a write runs are followed inside it, with the limit of 500 levels that [`syncUpdates`](#syncupdates-bindings-update-inside-the-write) has.
 
 The reason is what a list does when it is told: it moves its items to other rows. An item has to hear of each write with the row it has at that moment. A `sap.m.List` keeps its selection by that, and a `sap.m.Select` in a row its entry. Telling a list and its rows once for several writes gives other results than JSONModel's, whichever of them is told first.
 
@@ -137,7 +147,7 @@ This holds for every bound property of a control outside of a list: `CheckBox.se
 
 A setter that needs the rows a write has brought (`list.selectAll()`, `table.setSelectedIndex(0)`, `select.setSelectedKey` with a key of the new items) finds them, as with JSONModel: rows are told inside the write.
 
-A control that is removed from its parent in the task of a write does not hear of it while it is detached. A view or dialog that is destroyed in the task of a write takes its controls along before they have heard of it: a table that would have cleared its bound selection inside the write no longer does, and the old index stays in the model. Destroy the view a microtask later, or reset such values in the code that destroys it.
+A control that is removed from its parent in the task of a write does not hear of it while it is detached. A view or dialog that is destroyed in the task of a collected write takes its controls along before they have heard of it: a control that would have written something back inside the write no longer does. Destroy the view a microtask later, or reset such values in the code that destroys it.
 
 Other controls and handlers that act between two writes of JSONModel are in the same position: a `sap.m.MultiComboBox` whose selected keys are written before the items they belong to (also in two models), an `sap.m.Input` whose text and `selectedKey` are, a change handler that resets a flag the second write sets (the handler runs after both writes here and its reset wins), a `sap.m.List` whose `updateFinished` handler unbinds a detail area (it runs after the controls of that area have rendered, so a `sap.m.Select` there can write its first key into the row that moved under it).
 
