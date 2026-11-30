@@ -7,15 +7,15 @@ Implementation-level details of SignalModel's reactive architecture. For usage d
 ```mermaid
 flowchart TD
   Views["XML View Bindings<br/>{/customer/name}, {/orders}, {path: '/tree'}"]
-  Bindings["SignalPropertyBinding / SignalListBinding / SignalTreeBinding<br/>Subscribed to their path (0 watchers per binding)"]
-  Queue["FlushQueue (shared)<br/>Deduplicates into Map and flushes once per microtask"]
-  Registry["SignalRegistry<br/>Lazy State signals + Computed signals (signalEquals)<br/>Index: path -> signals below it<br/>Subscribers: path -> bindings"]
-  Model["SignalModel (extends ClientModel)<br/>oData = plain JS object (source of truth)"]
+  Bindings["SignalPropertyBinding / SignalListBinding / SignalTreeBinding<br/>Subscribed via BindingLifecycle (0 watchers per binding)"]
+  Queue["FlushCoordinator (FlushQueue.ts)<br/>Deduplicates into Map and flushes once per microtask"]
+  Registry["SignalRegistry<br/>Lazy PathSlot + on-demand Signal.State + Signal.Computed<br/>Shared lazy Signal.subtle.Watcher for computeds<br/>Index: path -> slots below it | Subscribers: path -> bindings"]
+  Model["SignalModel (extends ClientModel)<br/>oData = plain JS object | helpers: pathUtils, DataLoader, MergeEngine"]
 
   Views -->|"bindProperty / bindList / bindTree"| Bindings
-  Bindings -->|"getSignal(path) & subscribe"| Registry
+  Bindings -->|"_getBindingSignal(path) & subscribe"| Registry
   Registry -->|"sync notify callback"| Queue
-  Queue -->|"signal.get() -> re-arm -> checkUpdate"| Bindings
+  Queue -->|"slot.get() -> _checkUpdateFromSignal"| Bindings
   Model -->|"setProperty / setData / mergeProperty"| Registry
 ```
 
@@ -38,14 +38,14 @@ sequenceDiagram
   participant UI as UI5 Binding / Control
 
   App->>Model: setProperty("/a", 1)
-  Model->>Sig: signal("/a").set(1)
-  Sig->>Queue: scheduleFlush -> pendingUpdates.set(bindingA, sigA)
+  Model->>Sig: write("/a", 1)
+  Sig->>Queue: scheduleFlush -> pending.set(bindingA, slotA)
   Queue-->>Queue: queueMicrotask(flush)
   App->>Model: setProperty("/a", 2)
-  Model->>Sig: signal("/a").set(2)
+  Model->>Sig: write("/a", 2)
   Note over Sig,Queue: bindingA is already queued: the entry is replaced
   Note over App,UI: End of synchronous JS turn -> Microtask runs BEFORE browser paint
-  Queue->>Sig: val = sigA.get() (inside try/catch)
+  Queue->>Sig: val = slotA.get() (inside try/catch)
   Queue->>UI: _checkUpdateFromSignal(val) -> single DOM update
 ```
 
@@ -54,7 +54,7 @@ sequenceDiagram
 - **Inside the write for lists.** A write that queues a list or tree binding flushes when it ends (`listWaits()` in `FlushQueue.ts`), like every write of a model with `syncUpdates`. A list moves its items to other rows when it is told, and an item has to hear of each write with the row it has then; no order of telling the list and its rows once for several writes gives JSONModel's results.
 - **Inside the write with `syncUpdates`.** A model created with that option flushes at the end of every write, also when the write is made by a change handler during a flush: the bindings of that model are told, those that wait in the running flush included, as JSONModel's write checks all bindings of its model. Beyond 500 levels a write returns, and its updates follow as the handlers above it return.
 - **Map-based deduplication**: `Map<binding, signal>` ensures each binding appears at most once. Rapid-fire `setProperty` calls (e.g., updating 10 fields in a loop) produce exactly one `checkUpdate` per affected binding.
-- **Error isolation**: The flush reads the current value (`signal.get()`, inside `try/catch` so a throwing computed cannot abort the batch), then updates the binding. A binding on a computed has a watcher, which fires at most once between `watch()` calls, so the flush re-arms it first. For direct property bindings, the already-read value is passed straight to `_checkUpdateFromSignal`, avoiding a second path traversal.
+- **Error isolation**: The flush reads the current value (`signal.get()`, inside `try/catch` so a throwing computed cannot abort the batch), then updates the binding. Computed bindings share a single lazy `Signal.subtle.Watcher` on `SignalRegistry`, which re-arms itself in its own notification callback. For direct property bindings, the already-read value is passed straight to `_checkUpdateFromSignal`, avoiding a second path traversal.
 - **Cancelled updates**: An update earlier in a batch can destroy a binding or move it to another path (a list re-using an item for a different row). `cancelFlush()` then removes the binding from the batch being processed as well, so the value of its old path is not applied to it.
 
 When `bAsyncUpdate=true` is passed to `setProperty`, signals are still updated synchronously (so `getSignal()` and computeds never lag behind `oData`), while binding notifications are routed to `FlushQueue`'s deferred `setTimeout(0)` macrotask queue. See [Batching and `bAsyncUpdate`](#batching-and-basyncupdate).
@@ -100,6 +100,8 @@ Cost of the index: creating a signal adds one entry per ancestor path (about 0.2
 
 Memory grows with the number of bound paths, not with the amount of data. The data is one plain object in both models, and SignalModel creates a signal only for a path that a binding or `getSignal` asks for. Measured in headless Chrome 158 with `npm run bench:memory` (heap after garbage collection, 20,000 property bindings each, 5,000 for the control):
 
+![SignalModel vs JSONModel Memory](memory-results.svg)
+
 | What                                                       | JSONModel | SignalModel |
 | ---------------------------------------------------------- | --------- | ----------- |
 | 20,000 rows of data (2.3 MB as JSON text), nothing bound   | 3.75 MB   | 3.75 MB     |
@@ -109,7 +111,7 @@ Memory grows with the number of bound paths, not with the amount of data. The da
 | A `sap.m.Text` property bound to `/items/1/name` (binding) | ~1.1 kB   | ~1.34 kB    |
 | One list binding over 20,000 rows, per row                 | ~80 B     | ~80 B       |
 
-So a property binding costs about 0.1–0.3 kB more than with JSONModel (~108 B on a top-level path): a lightweight `PathSlot`, the subscription, and the entries of the path index. The index is the part that grows with the path depth. A full `Signal.State` is materialized lazily on a slot only when `getSignal()` is called or a `Signal.Computed` depends on that path, so plain UI5 bindings do not pay for `signal-polyfill` state nodes they never observe as TC39 signals. All computed bindings share a single lazy `Signal.subtle.Watcher` on the registry rather than one watcher per binding. As a range: 1,000 bound paths are about 0.68 MB instead of 0.5 MB, 10,000 about 6.8 MB instead of 5 MB. A list binding costs the same in both models, and unbound data costs nothing extra. A slot goes with the last binding on its path, unless `getSignal` handed its signal out or a computed depends on it, so 100,000 rows shown through a table with 20 visible rows need slots only for the cells of those rows, also after scrolling. The entries of the path index are removed in sweeps, once more than half of them are stale. The state signal of a dependency goes with the last computed that reads it. What the registry keeps about a removed computed (that the path held one, and a counter for the computeds that read it) goes with the last binding on the path and the last computed that reads it. The numbers are from one machine and one Chrome version.
+So a property binding costs about 0.1 to 0.3 kB more than with JSONModel (~108 B on a top-level path): a lightweight `PathSlot`, the subscription, and the entries of the path index. The index is the part that grows with the path depth. A full `Signal.State` is materialized lazily on a slot only when `getSignal()` is called or a `Signal.Computed` depends on that path, so plain UI5 bindings do not pay for `signal-polyfill` state nodes they never observe as TC39 signals. All computed bindings share a single lazy `Signal.subtle.Watcher` on the registry rather than one watcher per binding. As a range: 1,000 bound paths are about 0.68 MB instead of 0.5 MB, 10,000 about 6.8 MB instead of 5 MB. A list binding costs the same in both models, and unbound data costs nothing extra. A slot goes with the last binding on its path, unless `getSignal` handed its signal out or a computed depends on it, so 100,000 rows shown through a table with 20 visible rows need slots only for the cells of those rows, also after scrolling. The entries of the path index are removed in sweeps, once more than half of them are stale. The state signal of a dependency goes with the last computed that reads it. What the registry keeps about a removed computed (that the path held one, and a counter for the computeds that read it) goes with the last binding on the path and the last computed that reads it. The numbers are from one machine and one Chrome version.
 
 Up to version 0.1.2 every binding had its own watcher and a property binding cost about 1.5 kB.
 
@@ -119,15 +121,15 @@ UI5's `JSONModel.setData(data, true)` uses `sap/base/util/deepExtend` to deep-cl
 
 ```mermaid
 flowchart LR
-  subgraph JSON["JSONModel.setData(partial, true) — O(n)"]
+  subgraph JSON["JSONModel.setData(partial, true): O(n)"]
     J1["deepExtend(oData, partial)<br/>clones ALL n items"] --> J2["checkUpdate()<br/>diffs ALL bindings"]
   end
-  subgraph SIG["SignalModel.setData(partial, true) — O(k), see below"]
-    S1["_mergeInPlace(oData, partial)<br/>walks ONLY k payload keys"] --> S2["Updates signals for<br/>changed paths only"]
+  subgraph SIG["SignalModel.setData(partial, true): O(k), see below"]
+    S1["mergeInPlace(oData, partial)<br/>walks ONLY k payload keys"] --> S2["Updates signals for<br/>changed paths only"]
   end
 ```
 
-SignalModel replaces this with an **in-place recursive merge** (`_mergeInPlace`) that:
+SignalModel replaces this with an **in-place recursive merge** (`mergeInPlace` in `MergeEngine.ts`) that:
 
 1. Walks only the merge payload keys (not the entire data tree)
 2. Compares old vs new values inline (`Object.is`, and two Dates by their time)
@@ -137,7 +139,7 @@ SignalModel replaces this with an **in-place recursive merge** (`_mergeInPlace`)
 
 The result matches `JSONModel.setData(data, true)`: payload keys whose value is `undefined` are skipped, and the merge descends only into arrays and plain objects. A `Date` or class instance in the payload replaces the existing value; class instances keep their identity and prototype.
 
-JSONModel's rebuild also leaves out every key that holds `undefined` and the trailing `undefined` entries of every array, anywhere in the data. `_dropUndefined` does that in place before the merge, with one pass over the data. The pass runs only when the data may hold such a value: after new data, a `refresh()`, or a `setProperty` with an object, `undefined` or `length`. One pass over 20,000 rows of three properties takes about 12 ms; a `setData` merge after writes of primitives or after another such merge skips it. `mergeProperty` passes over the data below its path only, and therefore cannot tell that the rest is clean: it makes its pass on every call until a `setData` merge has run.
+JSONModel's rebuild also leaves out every key that holds `undefined` and the trailing `undefined` entries of every array, anywhere in the data. `dropUndefined` in `MergeEngine.ts` does that in place before the merge, with one pass over the data. The pass runs only when the data may hold such a value: after new data, a `refresh()`, or a `setProperty` with an object, `undefined` or `length`. One pass over 20,000 rows of three properties takes about 12 ms; a `setData` merge after writes of primitives or after another such merge skips it. `mergeProperty` passes over the data below its path only, and therefore cannot tell that the rest is clean: it makes its pass on every call until a `setData` merge has run.
 
 This reduces `setData(partial, true)` from O(n) to O(k) where k is the payload size, for every merge that can skip that pass.
 
@@ -149,11 +151,11 @@ Data that cannot be changed in place is rebuilt with `deepExtend`, as JSONModel 
 
 A non-detecting copy shares its row objects with the model, in both models. A write to a row is therefore not a change for the list binding, and a sorted list does not sort again. JSONModel's merge is the exception: it rebuilds the data, so the binding's rows are no longer the model's rows and the binding notices the difference.
 
-SignalModel merges in place, so the model tells its list bindings about a merge (`SignalListBinding._onMerge`): a `setData` merge reaches every list binding, a `mergeProperty` that changed something reaches the bindings at or below the merged path, and the binding whose row is the merged path. If the merge changed a row of the list, the binding updates. Otherwise it takes its own copy of the rows, as JSONModel's binding is left with the rows from before the merge, and its comparison then sees the next change in a row, whether written through the model or found at a `refresh()`. The copy is made once and kept until the binding's next update, also over further merges.
+SignalModel merges in place, so the model tells its list bindings about a merge (`SignalListBinding._onMerge`): a `setData` merge reaches every list binding, a `mergeProperty` that changed something reaches the bindings at or below the merged path, and the binding whose row is the merged path. If the merge changed a row of the list, the binding updates. Otherwise it takes a pre-merge copy of the rows, as JSONModel's binding is left with the rows from before the merge, and its comparison then sees the next change in a row, whether written through the model or found at a `refresh()`. Multiple non-suspended list bindings on the same resolved path share one read-only pre-merge copy via `sharedCopies` instead of duplicating the array per binding. The copy is made once and kept until the binding's next update, also over further merges.
 
 A suspended binding is compared only at `resume()`, so it takes that copy before the first merge that changes one of its rows; a change that a later merge takes back is then no change, as in JSONModel. Extended change detection compares the data or the key of each row. Only where the key is the row object itself does JSONModel's merge make a difference, and there it counts only for the update that directly follows it.
 
-The cost is one loop over the list bindings per merge and one per value the merge changes, plus that copy of the rows for a list binding without change detection that still shares them; property bindings are not involved. Measured without controls on a model with one such list binding over 20,000 rows: the first merge elsewhere in the data takes 6.9 ms (the copy), further ones are below the timer's resolution, and a merge that changes a row takes 0.01 ms. JSONModel takes 7-8 ms for each of the three.
+The cost is one loop over the list bindings per merge and one per value the merge changes, plus that shared copy of the rows for list bindings without change detection that still share them; property bindings are not involved. Measured without controls on a model with one such list binding over 20,000 rows: the first merge elsewhere in the data takes 6.9 ms (the copy), further ones are below the timer's resolution, and a merge that changes a row takes 0.01 ms. JSONModel takes 7-8 ms for each of the three.
 
 ## Batching and `bAsyncUpdate`
 
@@ -166,7 +168,7 @@ SignalModel supports this flag without splitting truth between `oData` and signa
 SignalModel has two scheduling paths depending on how `setProperty` is called:
 
 - **Default (no `bAsyncUpdate`):** signals update synchronously, and `FlushQueue` batches binding updates via `queueMicrotask`. Microtasks run before the browser paints, so the first frame always shows correct data.
-- **`bAsyncUpdate=true`:** signals still update synchronously, while `FlushQueue` defers binding delivery to a single `setTimeout(0)` macrotask. This uses the same macrotask scheduling as JSONModel's `bAsyncUpdate` -- the browser may render one stale frame before bindings update.
+- **`bAsyncUpdate=true`:** signals still update synchronously, while `FlushQueue` defers binding delivery to a single `setTimeout(0)` macrotask. This matches JSONModel's `setTimeout`-based batching, where the browser may render one stale frame before bindings update.
 
 The browser event loop processes work in this order:
 
@@ -176,5 +178,3 @@ flowchart LR
   Micro --> Paint["3. Browser Paint<br/>Frame renders"]
   Paint --> Macro["4. Next Macrotask<br/>setTimeout(0) (bAsyncUpdate=true)<br/>updates bindings"]
 ```
-
-The default path gives SignalModel a visual consistency advantage over JSONModel's `bAsyncUpdate`: no stale frames. When `bAsyncUpdate=true` is explicitly requested, SignalModel matches JSONModel's `setTimeout`-based batching.

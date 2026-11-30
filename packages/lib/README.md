@@ -3,9 +3,7 @@
 A reactive, signal-based UI5 model that replaces JSONModel as a drop-in. Uses the [TC39 Signals proposal](https://github.com/tc39/proposal-signals) polyfill internally, replacing poll-based `checkUpdate()` with push-based, path-specific signal notifications.
 
 > [!CAUTION]
-> This is an **experimental proof of concept** exploring reactive primitives in the UI5 ecosystem. Treat it as a technical exploration and learning exercise, not a production-ready library.
->
-> A minor version may be published to npm so that others can try it out and experiment. This does **not** indicate production readiness. The API surface may change without notice between releases.
+> This is an **experimental proof of concept** and not a production-ready library. Minor releases may be published to npm for testing, and the API surface can change without notice between releases.
 
 ## Install
 
@@ -14,7 +12,7 @@ npm install ui5-lib-signal-model
 ```
 
 > [!NOTE]
-> The npm package ships both `dist/` and `src/` -- see [Serving the library](#serving-the-library) for why and when each is used.
+> The npm package ships both `dist/` and `src/`. See [Serving the library](#serving-the-library) for why and when each is used.
 
 ### TypeScript
 
@@ -104,7 +102,7 @@ Add the library dependency to your `manifest.json`:
 ### UI5 Version Compatibility
 
 - **Minimum supported version:** OpenUI5 / SAPUI5 **`1.143.0+`** (developed and verified against `1.154.0`).
-- **OpenUI5 / SAPUI5 `1.120 LTS` – `1.142`:** `SignalModel`, `SignalPropertyBinding`, `SignalListBinding`, `Lib.init({ apiVersion: 2 })`, and `Messaging` all work on `1.120+`. The **only** API requiring `1.143.0+` is `ClientTreeBinding.prototype.cloneData` (and `oTreeData` snapshotting in `ClientTreeBinding`'s constructor), which `SignalTreeBinding` delegates to directly without shipping a fallback shim. If you need to target `1.120 LTS` and use `bindTree()`, you can either avoid `SignalTreeBinding` or add a small `cloneData` (`structuredClone` + fallback symbol) and `oTreeData` snapshot shim in a subclass/fork.
+- **OpenUI5 / SAPUI5 `1.120 LTS` to `1.142`:** `SignalModel`, `SignalPropertyBinding`, `SignalListBinding`, `Lib.init({ apiVersion: 2 })`, and `Messaging` all work on `1.120+`. The **only** API requiring `1.143.0+` is `ClientTreeBinding.prototype.cloneData` (and `oTreeData` snapshotting in `ClientTreeBinding`'s constructor), which `SignalTreeBinding` delegates to directly without shipping a fallback shim. If you need to target `1.120 LTS` and use `bindTree()`, you can either avoid `SignalTreeBinding` or add a small `cloneData` (`structuredClone` + fallback symbol) and `oTreeData` snapshot shim in a subclass/fork.
 
 ## Usage
 
@@ -186,17 +184,15 @@ Computed signals are **define-once**: `createComputed` throws a `TypeError` on a
 ```typescript
 model.createComputed("/total", ["/price", "/tax"], (p, t) => p * (1 + t));
 
-// Throws -- computed already exists at /total:
+// Throws: computed already exists at /total
 model.createComputed("/total", ["/price"], (p) => p);
 
-// Correct -- remove first, then redefine:
+// Correct: remove first, then redefine
 model.removeComputed("/total");
 model.createComputed("/total", ["/price"], (p) => p);
 ```
 
-> **Why define-once?** Both the [TC39 Signals proposal](https://github.com/tc39/proposal-signals) and [MobX 6](https://mobx.js.org/computeds.html) treat computed values as immutable. A `Signal.Computed`'s derivation function is fixed at construction. MobX 6 enforces "every field can be annotated only once" and provides no public API to replace a `ComputedValue`'s derivation. UI5 formatters, the closest existing equivalent, are also fixed in code and never replaced at runtime.
->
-> **Declarative binding bridge.** UI5 bindings declared in XML views are managed by the framework. While developers _can_ access bindings programmatically (`getBinding`, `unbindProperty`, etc.), the common pattern in Fiori/UI5 applications is declarative -- bindings are declared in XML and the developer never touches them directly. Bindings therefore move to a redefined computed by themselves (see [below](#creating-removing-and-redefining-while-bound)), regardless of how they were created.
+> **Why define-once?** A `Signal.Computed`'s derivation function is fixed at construction (just like UI5 formatters). Because XML view bindings are managed declaratively by UI5, existing bindings automatically re-subscribe when a computed is removed and recreated (see [below](#creating-removing-and-redefining-while-bound)).
 
 ### Computed Signals That Throw
 
@@ -257,7 +253,7 @@ When a computed signal returns an object or array, you can bind to paths **insid
 ```typescript
 model.createComputed("/currentUser", ["/users", "/selectedId"], (users, id) => users[id]);
 
-// Bind to sub-paths -- these read through the computed's return value
+// Bind to sub-paths (these read through the computed's return value)
 // <Text text="{/currentUser/name}" />
 // <Text text="{/currentUser/email}" />
 
@@ -270,16 +266,16 @@ model.createComputed("/activeItems", ["/items"], (items: unknown) =>
 
 In a path like `/currentUser/name`, the model resolves `/currentUser` as a computed signal, calls its derivation function, then navigates `.name` within the returned object. A path resolves through the closest computed at or above it; below that it is plain object traversal. A computed created below another computed is accepted and answers for its own path.
 
-**Computed paths are read-only.** `setProperty`, `mergeProperty`, and two-way bindings on computed paths (or their sub-paths) return `false` and log a warning. This matches the industry consensus: [Vue](https://vuejs.org/guide/essentials/computed.html), [MobX](https://mobx.js.org/computeds.html), [SolidJS](https://docs.solidjs.com/reference/basic-reactivity/create-memo), and [Angular Signals](https://angular.dev/guide/signals) all treat computeds as read-only.
+**Computed paths are read-only.** `setProperty`, `mergeProperty`, and two-way bindings on computed paths (or their sub-paths) return `false` and log a warning.
 
 ```typescript
-model.setProperty("/currentUser/name", "Bob"); // returns false -- computed path is read-only
+model.setProperty("/currentUser/name", "Bob"); // returns false: computed path is read-only
 ```
 
 To update the data, write to the **source** path. The computed re-derives automatically and all sub-path bindings update:
 
 ```typescript
-model.setProperty("/users/0/name", "Bob"); // writes to source data -- /currentUser/name updates
+model.setProperty("/users/0/name", "Bob"); // writes to source data; /currentUser/name updates
 ```
 
 ### Computed Re-Evaluation and Sub-Path Notifications
@@ -314,7 +310,7 @@ All other APIs (`setData`, `getData`, `getProperty`, `bindProperty`, `bindList`,
 
 ### Synchronous Updates
 
-By default the bindings update in a microtask, once for all writes until then. A write that reaches a list or tree binding is the exception: it updates the bindings before it returns (see [the differences](../../docs/jsonmodel-differences.md#lists-are-told-with-every-write)). In the task of a write a control therefore still shows the old value. Code that sets that old value on the control right after the write (`model.setProperty("/name", "Server"); input.setValue("Bob")` on an input that shows "Bob") writes nothing, because for the control nothing changes; with JSONModel "Bob" is written.
+By default the bindings update in a microtask, once for all writes until then. A write that reaches a list or tree binding is the exception: it updates the bindings before it returns (see [the differences](https://github.com/wridgeu/ui5-lib-signal-model/blob/main/docs/jsonmodel-differences.md#lists-are-told-with-every-write)). In the task of a write a control therefore still shows the old value. Code that sets that old value on the control right after the write (`model.setProperty("/name", "Server"); input.setValue("Bob")` on an input that shows "Bob") writes nothing, because for the control nothing changes; with JSONModel "Bob" is written.
 
 Change handlers that write are the other case: the handlers of what a handler writes run when it has returned, not in the middle of it as with JSONModel, so handlers that depend on each other's order can end with other data. Writes that reach a list are followed inside the write in both.
 
@@ -324,7 +320,7 @@ Write to the model instead of the control where you can, and write dependent val
 const model = new SignalModel(data, { syncUpdates: true });
 ```
 
-The price is that writes are no longer collected: each one updates the bindings it reaches. See [the differences](../../docs/jsonmodel-differences.md#syncupdates-bindings-update-inside-the-write) for what the option covers.
+The price is that writes are no longer collected: each one updates the bindings it reaches. See [the differences](https://github.com/wridgeu/ui5-lib-signal-model/blob/main/docs/jsonmodel-differences.md#syncupdates-bindings-update-inside-the-write) for what the option covers.
 
 ### Known Differences from JSONModel
 
@@ -335,12 +331,12 @@ The same operations run against both models in a randomized test, and UI5's own 
 - **A binding on an object or array fires for every write below it that changes a value**, and when the same object is set again at its path; equal content that arrives again is no change, as in JSONModel. A formatter that reads from the object always shows current content; JSONModel can keep the old text.
 - **A list binding keyed by the row object** does not fire after a merge that changed nothing. JSONModel's does, because its merge replaces every row object.
 - **Data changed directly in `getData()` needs `refresh()`.** JSONModel checks all bindings on every write and so finds such a change with the next write anywhere; SignalModel tells only the bindings at, above and below the written path.
-- **An asynchronous `loadData` uses `fetch`**, not `jQuery.ajax`: `MockServer` and a fake `XMLHttpRequest` do not see the request. They do see a synchronous load (`loadData(url, params, false)`).
+- **An asynchronous `loadData` uses `fetch`**, not `jQuery.ajax`: `MockServer` and a fake `XMLHttpRequest` do not see the request. They do see a synchronous load (`loadData(url, params, false)`). Unserializable `parameters` reject the returned promise in async mode instead of throwing synchronously.
 - **A write into a prototype is refused.** `setProperty("/__proto__/x", 1)` returns `false`; JSONModel writes to `Object.prototype`.
 - **The `observe` option covers more.** A key created by `setProperty` is observed, a filled array hole stays visible, and data that refers to itself works. JSONModel loses updates or throws in these cases.
-- **It is not an instance of JSONModel.** SignalModel extends `ClientModel`, so `model instanceof JSONModel` and `isA("sap.ui.model.json.JSONModel")` are `false`.
+- **It is not an `instanceof JSONModel`.** SignalModel extends `ClientModel`, so `model instanceof JSONModel` is `false`. `model.isA("sap.ui.model.json.JSONModel")` (and `isA` on the bindings for `JSONPropertyBinding`, `JSONListBinding`, `JSONTreeBinding`) returns `true`.
 - **A context whose path has a doubled slash** (`/a//`) or is `""` is read as part of one absolute path, which stops at the empty segment; JSONModel reads the context first. Build context paths without a doubled slash.
-- **The second constructor argument is `true` or an options object.** JSONModel observes for anything truthy, also for a `settings` object next to a `uri` in the manifest; here that needs `observe: true`. A subclass must not use the names of the model's own fields (`registry`, `observe`, `syncUpdates`, `autoCreatePaths`, `strictLeafCheck`).
+- **The second constructor argument is `true` or an options object.** JSONModel observes for anything truthy, also for a `settings` object next to a `uri` in the manifest; here that needs `observe: true`. Internal model fields are `_`-prefixed so unprefixed subclass fields do not collide.
 
 Details, the reason for each and what to do about it: [Differences from JSONModel](https://github.com/wridgeu/ui5-lib-signal-model/blob/main/docs/jsonmodel-differences.md).
 
@@ -351,11 +347,11 @@ Details, the reason for each and what to do about it: [Differences from JSONMode
 ```typescript
 // Given: /customer = { name: "Alice", age: 28, city: "Berlin" }
 
-// setProperty REPLACES the entire object -- name and city are gone:
+// setProperty REPLACES the entire object (name and city are gone):
 model.setProperty("/customer", { age: 30 });
 // Result: /customer = { age: 30 }
 
-// mergeProperty MERGES into the existing object -- name and city survive:
+// mergeProperty MERGES into the existing object (name and city survive):
 model.mergeProperty("/customer", { age: 30 });
 // Result: /customer = { name: "Alice", age: 30, city: "Berlin" }
 ```
@@ -364,7 +360,7 @@ model.mergeProperty("/customer", { age: 30 });
 
 `setData(partial, true)` uses the same merge logic starting at the root. `mergeProperty("/", partial)` delegates to `setData(partial, true)` internally. Below the root, `mergeProperty` merges only two arrays or two plain objects, like that merge does with the values inside the data. Any other combination (a `Date`, a class instance, an array into an object) replaces the value, as `setProperty` does.
 
-A sorted, filtered or grouped list sorts and filters again after a merge that changed one of its rows, as it does with JSONModel. That holds for a list on the path the merge reached. A list without extended change detection on another array of the same row objects, like a computed that filters those rows, does not notice the merge: call `refresh(true)` on its binding (see [the differences](../../docs/jsonmodel-differences.md)). A plain `setProperty` on a row does not make a list binding without extended change detection sort again, in either model; call `refresh(true)` on the list binding for that.
+A sorted, filtered or grouped list sorts and filters again after a merge that changed one of its rows, as it does with JSONModel. That holds for a list on the path the merge reached. A list without extended change detection on another array of the same row objects, like a computed that filters those rows, does not notice the merge: call `refresh(true)` on its binding (see [the differences](https://github.com/wridgeu/ui5-lib-signal-model/blob/main/docs/jsonmodel-differences.md)). A plain `setProperty` on a row does not make a list binding without extended change detection sort again, in either model; call `refresh(true)` on the list binding for that.
 
 ## API
 
@@ -374,7 +370,7 @@ A sorted, filtered or grouped list sorts and filters again after a merge that ch
 // Data constructor (most common)
 new SignalModel<T>(data?: T, options?: { autoCreatePaths?: boolean; strictLeafCheck?: boolean; observe?: boolean; syncUpdates?: boolean } | boolean)
 
-// URL constructor -- loads JSON from a URL (calls loadData internally)
+// URL constructor: loads JSON from a URL (calls loadData internally)
 new SignalModel(url: string, options?: { autoCreatePaths?: boolean; strictLeafCheck?: boolean; observe?: boolean; syncUpdates?: boolean } | boolean)
 ```
 
@@ -393,8 +389,9 @@ model.bindTree("/path", context, filters, { arrayNames: ["children"] }, sorters)
 
 // Load JSON from a URL (fires requestSent/requestCompleted/requestFailed events).
 // Like JSONModel, the returned promise rejects with { message, statusCode, statusText,
-// responseText } when the request fails. params go into the URL for GET and HEAD and into
-// the body otherwise. abortSignal is an extension: an abort fails with the message "abort".
+// responseText } on request failure; async loadData also rejects if params cannot be
+// serialized (sync throws). params go into the URL for GET and HEAD and into the body
+// otherwise. abortSignal is an extension: an abort fails with the message "abort".
 model.loadData(url, params?, async?, method?, merge?, cache?, headers?, abortSignal?);
 
 // Promise that resolves when all pending loadData calls complete
@@ -434,7 +431,7 @@ Four things to know about a signal you keep:
 
 - Below a computed, `getSignal` returns that computed: `getSignal("/user/name")` with a computed at `/user` is the signal of the whole `/user` value.
 - A state signal is the signal of plain data. If a computed is created at its path or above it later, the signal takes the value of the computed once and no longer follows; call `getSignal` again.
-- A write with `bAsyncUpdate` (what a two-way binding does) reaches a signal you kept, state or computed, when its timer runs. `getSignal`, `getProperty` on a computed and every synchronous write bring the signals in line before that.
+- A write with `bAsyncUpdate` (what a two-way binding does) updates `oData` and signals synchronously; only UI5 binding notifications are deferred to the `setTimeout(0)` queue. `getSignal()` and computeds therefore always see the latest value immediately.
 - The model keeps a state signal that `getSignal` handed out until `destroy()`. Signals it creates for bindings and for the dependencies of computeds go when the last of those is gone.
 
 ### Binding Classes
@@ -472,12 +469,7 @@ Four things to know about a signal you keep:
 | **TypeScript generics**        | Via TypedJSONModel wrapper                                        | Built-in: `new SignalModel<T>(data)` with path autocompletion                                                                                  |
 | **TC39 Signals alignment**     | N/A                                                               | Uses signal-polyfill; swap for native Signal when spec ships                                                                                   |
 
-> **Algorithmic complexity legend:**
->
-> - **_n_** = total number of bindings registered on the model (all paths combined)
-> - **_k_** = number of bindings affected by a single change: the changed path itself, plus its parent paths (e.g. `/customer` when changing `/customer/name`), plus its child paths (e.g. `/customer/name` and `/customer/age` when replacing the `/customer` object)
->
-> JSONModel's `checkUpdate()` iterates **all** _n_ bindings on every write, even if only one path changed. SignalModel notifies only the _k_ bindings whose paths are affected. When _k_ ≪ _n_ (typical in large models), SignalModel avoids O(_n_) work per change.
+Where _n_ is total bindings on the model and _k_ is the bindings affected by a write (the path itself, its ancestors, and its descendants).
 
 ### TypeScript Generics
 

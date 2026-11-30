@@ -111,7 +111,7 @@ export default class SignalListBinding extends ClientListBinding {
    */
   private _merged = false;
   /**
-   * A merge changed a value below this list. Set by SignalModel.
+   * A merge changed a value below this list. Set by `MergeEngine` and `_onRowChange`.
    *
    * @internal
    */
@@ -154,6 +154,9 @@ export default class SignalListBinding extends ClientListBinding {
    * in a row. Here rows are merged in place, so the binding has to be told.
    * Used by SignalModel, not part of the public API.
    *
+   * @param path - Resolved root path of the merge.
+   * @param sharedCopies - Per-merge cache so multiple non-suspended list bindings on the
+   *   same path share one read-only pre-merge row copy.
    * @internal
    */
   _onMerge(path: string, sharedCopies?: Map<string, unknown[] | Record<string, unknown>>): void {
@@ -233,7 +236,7 @@ export default class SignalListBinding extends ClientListBinding {
   }
 
   /**
-   * A merge is about to change a value below this list. Used by SignalModel, not part of
+   * A merge is about to change a value below this list. Used by `MergeEngine`, not part of
    * the public API.
    *
    * @internal
@@ -251,7 +254,7 @@ export default class SignalListBinding extends ClientListBinding {
   }
 
   /**
-   * Whether `path` is below this list. Used by SignalModel, not part of the public API.
+   * Whether `path` is below this list. Used by `MergeEngine`, not part of the public API.
    *
    * @internal
    */

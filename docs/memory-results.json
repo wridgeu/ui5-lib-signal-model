@@ -1,0 +1,125 @@
+{
+  "timestamp": "2026-11-30T23:02:59.786Z",
+  "environment": {
+    "ui5": "1.154.0",
+    "userAgent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/158.0.0.0 Safari/537.36",
+    "node": "v26.10.0"
+  },
+  "N": 20000,
+  "C": 5000,
+  "dataJson": 2307053,
+  "rows": [
+    {
+      "name": "data only",
+      "label": "JSONModel",
+      "dataOnly": 3747044,
+      "withBindings": 3747044,
+      "count": 0
+    },
+    {
+      "name": "data only",
+      "label": "SignalModel",
+      "dataOnly": 3750672,
+      "withBindings": 3750672,
+      "count": 0
+    },
+    {
+      "name": "/kN (top level)",
+      "label": "JSONModel",
+      "dataOnly": 1188308,
+      "withBindings": 11108944,
+      "count": 20000
+    },
+    {
+      "name": "/kN (top level)",
+      "label": "SignalModel",
+      "dataOnly": 1190888,
+      "withBindings": 13277108,
+      "count": 20000
+    },
+    {
+      "name": "/items/N/name",
+      "label": "JSONModel",
+      "dataOnly": 3746092,
+      "withBindings": 13660284,
+      "count": 20000
+    },
+    {
+      "name": "/items/N/name",
+      "label": "SignalModel",
+      "dataOnly": 3749800,
+      "withBindings": 17411140,
+      "count": 20000
+    },
+    {
+      "name": "/items/N/meta/tags/0 (5 segments)",
+      "label": "JSONModel",
+      "dataOnly": 3745832,
+      "withBindings": 13657140,
+      "count": 20000
+    },
+    {
+      "name": "/items/N/meta/tags/0 (5 segments)",
+      "label": "SignalModel",
+      "dataOnly": 3749148,
+      "withBindings": 20305336,
+      "count": 20000
+    },
+    {
+      "name": "/a/b/c/d/items/N/meta/name (8 segments)",
+      "label": "JSONModel",
+      "dataOnly": 3746244,
+      "withBindings": 13657516,
+      "count": 20000
+    },
+    {
+      "name": "/a/b/c/d/items/N/meta/name (8 segments)",
+      "label": "SignalModel",
+      "dataOnly": 3749560,
+      "withBindings": 19724520,
+      "count": 20000
+    },
+    {
+      "name": "5 bindings per row (/items/N/*)",
+      "label": "JSONModel",
+      "dataOnly": 737964,
+      "withBindings": 10696840,
+      "count": 20000
+    },
+    {
+      "name": "5 bindings per row (/items/N/*)",
+      "label": "SignalModel",
+      "dataOnly": 741148,
+      "withBindings": 13834840,
+      "count": 20000
+    },
+    {
+      "name": "sap.m.Text bound to /items/N/name",
+      "label": "JSONModel",
+      "dataOnly": 3792644,
+      "withBindings": 9510236,
+      "count": 5000
+    },
+    {
+      "name": "sap.m.Text bound to /items/N/name",
+      "label": "SignalModel",
+      "dataOnly": 3788664,
+      "withBindings": 10464996,
+      "count": 5000
+    },
+    {
+      "name": "one list binding, all rows read",
+      "label": "JSONModel",
+      "dataOnly": 3745832,
+      "withBindings": 5353856,
+      "count": 20000
+    },
+    {
+      "name": "one list binding, all rows read",
+      "label": "SignalModel",
+      "dataOnly": 3749148,
+      "withBindings": 5355048,
+      "count": 20000
+    }
+  ]
+}

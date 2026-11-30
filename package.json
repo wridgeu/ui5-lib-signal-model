@@ -26,6 +26,7 @@
     "bench:stable": "node scripts/run-benchmark-stable.mjs",
     "bench:render": "node scripts/render-benchmark-results.mjs",
     "bench:memory": "node scripts/measure-memory.mjs",
+    "bench:memory:render": "node scripts/render-memory-results.mjs",
     "test": "npm run test:qunit && npm run test:ui5",
     "test:qunit": "node ./scripts/run-with-server.mjs --ready-url http://localhost:8080 --server-script start:lib --test-script wdio:qunit",
     "wdio:ui5": "node scripts/run-ui5-tests.mjs",

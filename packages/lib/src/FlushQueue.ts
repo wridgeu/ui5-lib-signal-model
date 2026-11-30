@@ -417,6 +417,7 @@ export function isQueued(binding: FlushableBinding): boolean {
  * Remove a binding from the pending flush queue.
  *
  * @param binding - The binding to dequeue.
+ * @param includeDeferred - Also remove the binding from the deferred `bAsyncUpdate` queue.
  * @returns Whether an update was queued for it.
  * @since 0.1.0
  */

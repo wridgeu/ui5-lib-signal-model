@@ -69,8 +69,8 @@ export default class SignalModel<T extends object = Record<string, unknown>> ext
   /** Nesting depth of model-owned writes: with `observe`, setters must not check while > 0. */
   private _writeDepth = 0;
   /**
-   * The data may hold what a merge drops (see _dropUndefined). False after a merge has
-   * looked, until something is written that could bring it back.
+   * The data may hold what a merge drops (see `dropUndefined` in `MergeEngine.ts`). False
+   * after a merge has looked, until something is written that could bring it back.
    */
   private _mayHoldUndefined = true;
   private _autoCreatePaths: boolean;
@@ -338,7 +338,7 @@ export default class SignalModel<T extends object = Record<string, unknown>> ext
     promoteDeferred(this);
     if (merge) {
       this._merges++;
-      // Nothing to merge in, but JSONModel still rebuilds its data: see _dropUndefined().
+      // Nothing to merge in, but JSONModel still rebuilds its data (see dropUndefined).
       // Of a string, the characters are merged in, as there.
       if (!data || typeof data !== "object") {
         data = Object(data ?? {}) as Partial<T>;
@@ -891,9 +891,6 @@ export default class SignalModel<T extends object = Record<string, unknown>> ext
     // oxlint-disable-next-line typescript/no-explicit-any -- the values at `deps`, which no type relates to the paths
     fn: (...args: any[]) => unknown,
   ): Signal.Computed<unknown> {
-    // Ensure dependency signals exist before creating the computed.
-    // Skip deps that already exist -- they may be computed signals from
-    // a chained computed, and getOrCreate would shadow them with orphaned state signals.
     if (path === "/") {
       // Reads and bindings below the root would not follow it
       throw new TypeError('Cannot create computed signal at "/": the root holds the data');
@@ -918,6 +915,7 @@ export default class SignalModel<T extends object = Record<string, unknown>> ext
     // A copy: the caller's array may change, the dependencies of the computed do not
     deps = [...deps];
     const nested = this._findComputedAncestor(path) !== null;
+    // Materialize state signals for non-computed dependencies before creating the computed.
     const pinned = new Set(deps.filter((dep) => !this._registry.isComputed(dep)));
     for (const dep of pinned) this._registry.getOrCreate(dep, this._readPath(dep), true);
     let result: Signal.Computed<unknown>;

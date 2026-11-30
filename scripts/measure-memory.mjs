@@ -1,6 +1,15 @@
 // Heap cost of data and bindings, JSONModel vs SignalModel, in headless Chrome.
 // Usage: npm run start:lib (in another terminal), then npm run bench:memory
+//        npm run bench:memory -- --json docs/memory-results.json
+import { writeFile } from "node:fs/promises";
 import { remote } from "webdriverio";
+
+const args = process.argv.slice(2);
+const jsonFlagIdx = args.indexOf("--json");
+const jsonPath = jsonFlagIdx >= 0 ? args[jsonFlagIdx + 1] : null;
+if (jsonFlagIdx >= 0 && !jsonPath) {
+  throw new Error("Missing file path after --json");
+}
 
 const browser = await remote({
   logLevel: "silent",
@@ -61,7 +70,17 @@ try {
             ).flat(),
           },
         };
-        const out = { N, dataJson: JSON.stringify({ items: rows(N) }).length, rows: [] };
+        const out = {
+          timestamp: new Date().toISOString(),
+          environment: {
+            ui5: sap.ui.version ?? "unknown",
+            userAgent: navigator.userAgent,
+          },
+          N,
+          C: 5000,
+          dataJson: JSON.stringify({ items: rows(N) }).length,
+          rows: [],
+        };
         const measure = async (build) => {
           const samples = [];
           for (let run = 0; run < 3; run++) {
@@ -155,6 +174,13 @@ try {
   });
 } finally {
   await browser.deleteSession();
+}
+
+result.environment.node = process.version;
+
+if (jsonPath) {
+  await writeFile(jsonPath, JSON.stringify(result, null, 2) + "\n");
+  console.log(`Wrote memory results to ${jsonPath}`);
 }
 
 console.log(
