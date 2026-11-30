@@ -38,6 +38,27 @@ export default class SignalTreeBinding extends ClientTreeBinding {
   watcher: Signal.subtle.Watcher | null = null;
   private _subscribedPath: string | null = null;
 
+  constructor(...args: unknown[]) {
+    // @ts-expect-error the typings declare no constructor for ClientTreeBinding
+    super(...args);
+    // A tree control mixes an adapter into the binding by assigning its methods to the
+    // instance. Those that open or close nodes fire their event at once, like filter(): the
+    // writes from before are told first, while the rows still are where they were written for.
+    for (const name of ["expand", "collapse", "expandToLevel", "collapseToLevel"]) {
+      let wrapped: unknown;
+      Object.defineProperty(this, name, {
+        configurable: true,
+        get: () => wrapped,
+        set: (adapter: (...a: unknown[]) => unknown) => {
+          wrapped = function (this: SignalTreeBinding, ...a: unknown[]) {
+            flushNow(this.oModel);
+            return adapter.apply(this, a);
+          };
+        },
+      });
+    }
+  }
+
   /**
    * @param forceUpdate - Whether to force a change event regardless of data comparison.
    * @since 0.1.0
@@ -174,17 +195,5 @@ export default class SignalTreeBinding extends ClientTreeBinding {
   override sort(...args: Parameters<ClientTreeBinding["sort"]>): this {
     flushNow(this.oModel);
     return super.sort(...args);
-  }
-
-  /**
-   * expand() and collapse() of the adapter that a tree control mixes into the binding fire
-   * their event at once, like filter(): the writes from before are told first. The adapter
-   * replaces the methods of the binding on the instance, but its _fireChange calls this one.
-   */
-  _fireChange(params: { reason: string }): void {
-    if (params?.reason === ChangeReason.Expand || params?.reason === ChangeReason.Collapse) {
-      flushNow(this.oModel);
-    }
-    (ClientTreeBinding.prototype as unknown as TreeBindingInternal)._fireChange.call(this, params);
   }
 }

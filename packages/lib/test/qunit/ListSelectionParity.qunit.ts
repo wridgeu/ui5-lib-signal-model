@@ -8,6 +8,8 @@ import MultiComboBox from "sap/m/MultiComboBox";
 import VBox from "sap/m/VBox";
 import Item from "sap/ui/core/Item";
 import Tree from "sap/m/Tree";
+import TreeTable from "sap/ui/table/TreeTable";
+import GridColumn from "sap/ui/table/Column";
 import StandardTreeItem from "sap/m/StandardTreeItem";
 import Column from "sap/m/Column";
 import ColumnListItem from "sap/m/ColumnListItem";
@@ -342,6 +344,54 @@ QUnit.module("List Selection Parity", () => {
       model.destroy();
     }
     return results;
+  }
+
+  for (const act of ["expand", "collapse", "expandToLevel", "collapseAll"] as const) {
+    QUnit.test(
+      `a tree table gets its selected index, then ${act}() moves the rows`,
+      async (assert) => {
+        same(
+          assert,
+          await each(
+            () => ({
+              selected: -1,
+              tree: [
+                { n: "A", nodes: [{ n: "A1", nodes: [{ n: "A1a" }] }, { n: "A2" }] },
+                { n: "B", nodes: [{ n: "B1" }] },
+              ],
+            }),
+            async (model) => {
+              const table = new TreeTable({
+                selectionMode: "Single",
+                selectedIndex: "{/selected}",
+                columns: [new GridColumn({ template: new Text({ text: "{n}" }) })],
+              });
+              table.setModel(model);
+              table.bindRows({
+                path: "/tree",
+                parameters: { arrayNames: ["nodes"], numberOfExpandedLevels: 1 },
+              });
+              table.placeAt("qunit-fixture");
+              await settled();
+              (model as JSONModel).setProperty("/selected", 2);
+              if (act === "expand") table.expand(1);
+              else if (act === "collapse") table.collapse(0);
+              else if (act === "expandToLevel") table.expandToLevel(2);
+              else table.collapseAll();
+              await settled();
+              const index = table.getSelectedIndex();
+              const end = [
+                index,
+                index < 0 ? null : table.getContextByIndex(index)?.getProperty("n"),
+                model.getProperty("/selected"),
+              ];
+              table.destroy();
+              return end;
+            },
+          ),
+        );
+      },
+    );
   }
 
   QUnit.test("a Select gets new options, then its key is reset", async (assert) => {
