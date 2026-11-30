@@ -301,7 +301,7 @@ model.setProperty("/a/b/c", value)
 
 - **`autoCreatePaths: true`**: Auto-creates intermediate objects when setting a deeply nested path. `model.setProperty("/a/b/c", value)` creates `{a: {b: {}}}` if the parent path doesn't exist, instead of returning `false`. Useful for dynamic form models where the schema isn't known upfront. Only missing parents (`undefined` or `null`) are created. An existing value is never replaced: with `name: ""`, `setProperty("/name/first", "x")` still returns `false`, and with `name: "Al"` it throws a `TypeError`, as in JSONModel.
 - **`observe: true`** (or `true` as the second constructor argument, like JSONModel's `bObserve`): an assignment to a property of the data object (`model.getData().name = "x"`) updates the bindings without `refresh()`. As in JSONModel, the properties of the data are replaced by getters and setters and every such assignment checks all bindings, so writes get slower. Off by default. Four bugs of JSONModel are not copied (see [the differences](https://github.com/wridgeu/ui5-lib-signal-model/blob/main/docs/jsonmodel-differences.md#observe-covers-more)).
-- **`strictLeafCheck: true`**: Rejects `setProperty` writes to leaf properties that don't exist on the parent object (returns `false`). JSONModel allows creating new properties on existing parents; this flag prevents it. Useful for catching typos in property names against a known schema. A key that holds `undefined` is gone after a merge (as in JSONModel), so declare the properties of such a schema with `null`.
+- **`strictLeafCheck: true`**: Rejects `setProperty` writes to leaf properties that don't exist on the parent object (returns `false`). JSONModel allows creating new properties on existing parents; this flag prevents it. `mergeProperty` and a `setData` that merges still add new properties. Useful for catching typos in property names against a known schema. A key that holds `undefined` is gone after a merge (as in JSONModel), so declare the properties of such a schema with `null`.
 
 | `autoCreatePaths` | `strictLeafCheck` | Missing parent | New leaf on existing parent | Use case                         |
 | ----------------- | ----------------- | -------------- | --------------------------- | -------------------------------- |
@@ -433,7 +433,7 @@ As in JSONModel, the model holds a binding from its first change handler to its 
 Three things to know about a signal you keep:
 
 - Below a computed, `getSignal` returns that computed: `getSignal("/user/name")` with a computed at `/user` is the signal of the whole `/user` value.
-- A state signal is the signal of plain data. If a computed is created at its path or above it later, the signal no longer follows; call `getSignal` again.
+- A state signal is the signal of plain data. If a computed is created at its path or above it later, the signal takes the value of the computed once and no longer follows; call `getSignal` again.
 - A write with `bAsyncUpdate` (what a two-way binding does) reaches a signal you kept, state or computed, when its timer runs. `getSignal`, `getProperty` on a computed and every synchronous write bring the signals in line before that.
 - The model keeps a state signal that `getSignal` handed out until `destroy()`. Signals it creates for bindings and for the dependencies of computeds go when the last of those is gone.
 

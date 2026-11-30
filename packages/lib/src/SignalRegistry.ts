@@ -192,6 +192,18 @@ export default class SignalRegistry {
     if (signal) this.write(path, signal, resolver(path), true, force, above);
   }
 
+  /** Queues the update of the bindings on `path`, which check themselves: no new value. */
+  tell(path: string): void {
+    const signal = this.signals.get(path);
+    const current = this.subscribers.get(path);
+    if (!signal || !current) return;
+    if (current instanceof Set) {
+      for (const binding of current) scheduleFlush(binding, signal);
+    } else {
+      scheduleFlush(current, signal);
+    }
+  }
+
   /** Whether `path` held a computed that was removed. */
   isReleased(path: string): boolean {
     return this.released.has(path);

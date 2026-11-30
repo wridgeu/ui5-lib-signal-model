@@ -1398,6 +1398,13 @@ export default class SignalModel<T extends object = Record<string, unknown>> ext
     // their timer, a binding on an object would fire twice.
     this._syncPending();
     this.registry.sync(path, this._readPath);
+    // What has changed below is news for the lists at the path and above it, which sort
+    // and filter by it: they check their rows. The signals stay as they are: a computed on
+    // an object that is still the same does not run.
+    for (let at = path; ; at = at.substring(0, at.lastIndexOf("/")) || "/") {
+      this.registry.tell(at);
+      if (at === "/") break;
+    }
   }
 
   /** Lets the registry forget `paths` and the paths above them, where no computed reads them. */

@@ -87,7 +87,7 @@ A write that reaches a list or tree binding is told before it returns, with ever
 // A sap.ui.table.Table: rows bound to /rows, then selectedIndex bound to /selected
 model.setProperty("/selected", 0); // collected
 model.setProperty("/rows", fewerRows); // tells both: the rows first, then the index
-// The table selects row 0. With JSONModel it has selected row 0 inside the first write,
+// A table without a selection selects row 0. With JSONModel it has selected row 0 inside the first write,
 // and clears the selection when the number of its rows changes: /selected is -1.
 ```
 
@@ -232,7 +232,7 @@ The same holds for one object that the data holds at two paths, like a selected 
 
 A binding's own `refresh()` does the same for its path and the paths below it. That binding checks its value at once, as in JSONModel, and does nothing while it is suspended. Other bindings on those paths update in the next microtask; in JSONModel they wait for the next write. A computed whose dependencies were changed directly needs `model.refresh()`.
 
-**What to do.** Write through the model (`setProperty("/items", [...items, newItem])`), or call `model.refresh()` after the direct change. With the `observe` option an assignment to an existing property counts as a write; a `push` or a new key does not, as in JSONModel.
+**What to do.** Write through the model (`setProperty("/items", [...items, newItem])`), or call `model.refresh()` after the direct change. With the `observe` option an assignment to an existing property counts as a write for the bindings on that property; a binding on the object above it is not told, and a `push` or a new key is not noticed, all as in JSONModel.
 
 ```js
 model.getData().items.push(newItem);

@@ -2275,5 +2275,32 @@ QUnit.module(
       assert.deepEqual(told.toSorted(), ["/rows", "/rows/7/options"]);
       model.destroy();
     });
+
+    QUnit.test(
+      "the refresh of one list lets another list on the path sort again",
+      async (assert) => {
+        const model = new SignalModel<Record<string, unknown>>({
+          rows: [{ n: "a" }, { n: "b" }, { n: "c" }],
+        });
+        const plain = model.bindList("/rows");
+        plain.attachChange(() => {});
+        plain.getContexts(0, 10);
+        const sorted = model.bindList("/rows", undefined, new Sorter("n", true));
+        // As a growing list does
+        (
+          sorted as unknown as { enableExtendedChangeDetection(): void }
+        ).enableExtendedChangeDetection();
+        sorted.attachChange(() => {});
+        sorted.getContexts(0, 10);
+        (model.getProperty("/rows") as { n: string }[])[0]!.n = "z";
+        plain.refresh();
+        await Promise.resolve();
+        assert.deepEqual(
+          sorted.getContexts(0, 10).map((context) => context.getProperty("n") as string),
+          ["z", "c", "b"],
+        );
+        model.destroy();
+      },
+    );
   },
 );
