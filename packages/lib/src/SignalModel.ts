@@ -13,6 +13,7 @@ import {
   isFlushing,
   promoteDeferred,
   type FlushableBinding,
+  type SignalLike,
 } from "./FlushQueue";
 import {
   attachHeldBinding,
@@ -719,7 +720,7 @@ export default class SignalModel<T extends object = Record<string, unknown>> ext
     attachHeldBinding(binding, {
       writes: this._writes,
       merges: this._merges,
-      getSignal: (path) => this._getSignal(path),
+      getSignal: (path) => this._getBindingSignal(path),
     });
   }
 
@@ -729,7 +730,7 @@ export default class SignalModel<T extends object = Record<string, unknown>> ext
     detachHeldBinding(binding, {
       writes: this._writes,
       merges: this._merges,
-      getSignal: (path) => this._getSignal(path),
+      getSignal: (path) => this._getBindingSignal(path),
     });
   }
 
@@ -805,7 +806,7 @@ export default class SignalModel<T extends object = Record<string, unknown>> ext
       getBindings: () => asInternal(this).getBindings(),
       readPath: this._readPath,
       clearPendingAsync: () => clearDeferred(this),
-      getSignal: (path) => this._getSignal(path),
+      getSignal: (path) => this._getBindingSignal(path),
       superCheckUpdate: (force, async) =>
         (ClientModel.prototype as unknown as ClientModelInternal).checkUpdate.call(
           this,
@@ -825,18 +826,9 @@ export default class SignalModel<T extends object = Record<string, unknown>> ext
     return this._getSignal(path, true);
   }
 
-  /**
-   * The signal a binding on `path` follows. With `pin`, a state signal stays when no binding
-   * is on the path: for a caller that keeps it.
-   *
-   * @internal
-   */
-  _getSignal(path: string, pin = false): Signal.State<unknown> | Signal.Computed<unknown> {
-    // If a parent path is a computed signal, subscribe to it instead, also if the path
-    // has a state signal from before that computed was created.
-    // Search bottom-up (closest ancestor first) so bindings track the
-    // most specific computed. Uses lastIndexOf to avoid array allocation.
-    if (this._registry.hasComputeds && !this._registry.isComputed(path)) {
+  private _closestComputed(path: string): Signal.Computed<unknown> | undefined {
+    if (!this._registry.hasComputeds) return undefined;
+    if (!this._registry.isComputed(path)) {
       let idx = path.lastIndexOf("/");
       while (idx > 0) {
         const above = this._registry.computedAt(path, idx);
@@ -844,9 +836,33 @@ export default class SignalModel<T extends object = Record<string, unknown>> ext
         idx = path.lastIndexOf("/", idx - 1);
       }
     }
+    return this._registry.getComputed(path);
+  }
 
-    const computed = this._registry.hasComputeds && this._registry.getComputed(path);
-    return computed || this._registry.getOrCreate(path, baseGetObject.call(this, path), pin);
+  /**
+   * The lightweight slot or computed a binding on `path` follows (avoids materializing a
+   * TC39 `Signal.State` for plain data bindings).
+   *
+   * @internal
+   */
+  _getBindingSignal(path: string): SignalLike {
+    return (
+      this._closestComputed(path) ??
+      this._registry.getOrCreateSlot(path, baseGetObject.call(this, path))
+    );
+  }
+
+  /**
+   * The TC39 signal at `path` (or closest computed above it). Materializes a `Signal.State`
+   * when none exists yet. With `pin`, the signal stays when no binding is on the path.
+   *
+   * @internal
+   */
+  _getSignal(path: string, pin = false): Signal.State<unknown> | Signal.Computed<unknown> {
+    return (
+      this._closestComputed(path) ??
+      this._registry.getOrCreate(path, baseGetObject.call(this, path), pin)
+    );
   }
 
   /** Per computed: its dependencies, and the state signals among them that it keeps alive */
@@ -1008,8 +1024,8 @@ export default class SignalModel<T extends object = Record<string, unknown>> ext
     return this._readAt.has(path);
   }
 
-  /** Used by binding classes to check whether a signal is registered directly at `path`. @internal */
-  _getExactSignal(path: string): Signal.State<unknown> | Signal.Computed<unknown> | undefined {
+  /** Used by binding classes to check whether a slot or computed is registered directly at `path`. @internal */
+  _getExactSignal(path: string): SignalLike | undefined {
     return this._registry.get(path);
   }
 
@@ -1204,7 +1220,7 @@ export default class SignalModel<T extends object = Record<string, unknown>> ext
   }
 
   private _resubscribe(paths: string[]): void {
-    resubscribeBindings(paths, this._registry, (path) => this._getSignal(path));
+    resubscribeBindings(paths, this._registry, (path) => this._getBindingSignal(path));
   }
 
   /** @since 0.1.0 */

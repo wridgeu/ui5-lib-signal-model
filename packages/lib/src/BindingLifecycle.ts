@@ -1,5 +1,4 @@
 import type Binding from "sap/ui/model/Binding";
-import type { Signal } from "signal-polyfill";
 import {
   cancelFlush,
   flushNow,
@@ -7,6 +6,7 @@ import {
   nextOrder,
   scheduleFlush,
   type FlushableBinding,
+  type SignalLike,
 } from "./FlushQueue";
 import type SignalRegistry from "./SignalRegistry";
 import type { Subscriber } from "./SignalRegistry";
@@ -31,7 +31,7 @@ export type Held = FlushableBinding & {
 export interface HeldBindingHost {
   writes: number;
   merges: number;
-  getSignal(path: string): Signal.State<unknown> | Signal.Computed<unknown>;
+  getSignal(path: string): SignalLike;
 }
 
 /**
@@ -88,7 +88,7 @@ export interface CheckUpdateHost {
   getBindings(): FlushableBinding[];
   readPath: (path: string) => unknown;
   clearPendingAsync(): void;
-  getSignal(path: string): Signal.State<unknown> | Signal.Computed<unknown>;
+  getSignal(path: string): SignalLike;
   superCheckUpdate(forceUpdate?: boolean, asyncMode?: boolean): number;
 }
 
@@ -148,7 +148,7 @@ export function subscribedPathsAt(registry: SignalRegistry, path: string): strin
 export function resubscribeBindings(
   paths: string[],
   registry: SignalRegistry,
-  getSignal: (path: string) => Signal.State<unknown> | Signal.Computed<unknown>,
+  getSignal: (path: string) => SignalLike,
 ): void {
   // Collected first: subscribe() changes the map
   const bindings: [string, Subscriber][] = [];

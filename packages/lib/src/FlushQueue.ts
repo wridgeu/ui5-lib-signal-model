@@ -1,5 +1,9 @@
 import Log from "sap/base/Log";
-import type { Signal } from "signal-polyfill";
+
+/** Readable value source passed to FlushQueue (PathSlot or Signal.Computed). */
+export interface SignalLike {
+  get(): unknown;
+}
 
 /**
  * Interface for bindings that participate in microtask-batched flush.
@@ -14,7 +18,7 @@ export interface FlushableBinding {
   _ofRows?: boolean;
 }
 
-type SignalRef = Signal.State<unknown> | Signal.Computed<unknown>;
+type SignalRef = SignalLike;
 
 interface ModelLine {
   bindings: FlushableBinding[];

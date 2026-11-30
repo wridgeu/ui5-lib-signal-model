@@ -99,10 +99,10 @@ export default class SignalTreeBinding extends ClientTreeBinding {
     const resolvedPath = this.getResolvedPath();
     if (!resolvedPath) return;
 
-    const signal = this.oModel._getSignal(resolvedPath);
+    const signal = this.oModel._getBindingSignal(resolvedPath);
 
-    // The model tells the bindings on a state signal itself; computeds share one watcher on the registry
-    if (!(signal instanceof Signal.State)) {
+    // The model tells the bindings on a state slot itself; computeds share one watcher on the registry
+    if (signal instanceof Signal.Computed) {
       this._watchedComputed = signal;
       this.oModel._watchComputed(signal, this);
     }

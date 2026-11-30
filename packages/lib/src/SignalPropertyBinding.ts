@@ -285,7 +285,7 @@ export default class SignalPropertyBinding extends ClientPropertyBinding {
     }
     if (!resolvedPath) return;
 
-    const signal = this.oModel._getSignal(resolvedPath);
+    const signal = this.oModel._getBindingSignal(resolvedPath);
     const self = asInternal(this);
     const propName = self.sPath.substring(self.sPath.lastIndexOf("/") + 1);
     this._isDirectSignal =
@@ -293,8 +293,8 @@ export default class SignalPropertyBinding extends ClientPropertyBinding {
       this.oModel._plainReads() &&
       this.oModel._getExactSignal(resolvedPath) === signal;
 
-    // The model tells the bindings on a state signal itself; computeds share one watcher on the registry
-    if (!(signal instanceof Signal.State)) {
+    // The model tells the bindings on a state slot itself; computeds share one watcher on the registry
+    if (signal instanceof Signal.Computed) {
       this._watchedComputed = signal;
       this.oModel._watchComputed(signal, this);
     }
