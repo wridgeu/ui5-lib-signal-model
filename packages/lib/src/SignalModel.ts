@@ -2,7 +2,6 @@ import ClientModel from "sap/ui/model/ClientModel";
 import Log from "sap/base/Log";
 import deepEqual from "sap/base/util/deepEqual";
 import deepExtend from "sap/base/util/deepExtend";
-import ui5IsPlainObject from "sap/base/util/isPlainObject";
 import type Binding from "sap/ui/model/Binding";
 import type Context from "sap/ui/model/Context";
 import SignalRegistry, { type Subscriber } from "./SignalRegistry";
@@ -16,6 +15,16 @@ import {
   scheduleFlush,
   type FlushableBinding,
 } from "./FlushQueue";
+import {
+  depthOf,
+  hasNamedKeys,
+  isPlainObject,
+  leadsIntoPrototype,
+  lengthPath,
+  resolveModelPath,
+  walkPath,
+  withoutEmptySegment,
+} from "./pathUtils";
 import SignalPropertyBinding from "./SignalPropertyBinding";
 import SignalListBinding from "./SignalListBinding";
 import SignalTreeBinding from "./SignalTreeBinding";
@@ -41,45 +50,12 @@ type LoadFailure = {
   responseText?: string;
 };
 
-/** A `{}`-style object: what a merge descends into (not Date, class instances, arrays). */
-function isPlainObject(value: unknown): value is Record<string, unknown> {
-  if (typeof value !== "object" || value === null) return false;
-  const proto = Object.getPrototypeOf(value) as unknown;
-  // The usual case first. UI5's check, which JSONModel uses, decides the rest: an object
-  // of another window is plain, one with a Symbol.toStringTag is not.
-  return (proto === Object.prototype || proto === null) && !(Symbol.toStringTag in value)
-    ? true
-    : ui5IsPlainObject(value);
-}
-
-/** Number of segments in an absolute path: "/" is 0, "/a" is 1, "/a/b" is 2. */
-function depthOf(path: string): number {
-  if (path === "/") return 0;
-  let depth = 1;
-  for (let idx = path.indexOf("/", 1); idx !== -1; idx = path.indexOf("/", idx + 1)) depth++;
-  return depth;
-}
-
-/** Whether an array holds more than its elements, like a `total` set on it. */
-function hasNamedKeys(array: unknown[]): boolean {
-  for (const key in array) {
-    // An array index, as the language defines it: "-1", "1.5" and "4294967295" are names
-    if (String(Number(key) >>> 0) !== key || key === "4294967295") return true;
-  }
-  return false;
-}
-
 /** Thrown by a merge for data that refuses a write (frozen, for example): it then rebuilds the data. */
 class NotWritable extends Error {}
 
 /** A TypeError from a write to the data is that write refused; any other error stays what it is. */
 const refused = (error: unknown): unknown =>
   error instanceof TypeError ? new NotWritable() : error;
-
-/** Path of an array's `length`, for the array at `arrayPath`. */
-function lengthPath(arrayPath: string): string {
-  return arrayPath === "/" ? "/length" : `${arrayPath}/length`;
-}
 
 function asInternal(self: ClientModel): ClientModelInternal {
   return self as unknown as ClientModelInternal;
@@ -1483,22 +1459,8 @@ export default class SignalModel<T extends object = Record<string, unknown>> ext
     return this.registry.get(path);
   }
 
-  /**
-   * Fast path for resolving a path with optional context.
-   * Avoids calling ClientModel.prototype.resolve when the path is already an
-   * absolute path without a trailing slash (the common case).
-   */
   private _resolvePath(path: string, context?: Context): string | undefined {
-    if (
-      !context &&
-      typeof path === "string" &&
-      path.length > 0 &&
-      path.charCodeAt(0) === 47 &&
-      (path.length === 1 || path.charCodeAt(path.length - 1) !== 47)
-    ) {
-      return path;
-    }
-    return asInternal(this).resolve(path, context);
+    return resolveModelPath(asInternal(this), path, context);
   }
 
   /** Used by binding classes, not part of the public API. @internal */
@@ -1514,18 +1476,7 @@ export default class SignalModel<T extends object = Record<string, unknown>> ext
     ) {
       // A filter with only a test function reads without a path
       if (!path) return context;
-      let node: unknown = context;
-      let start = 0;
-      while (start < path.length) {
-        const end = path.indexOf("/", start);
-        const part = end === -1 ? path.substring(start) : path.substring(start, end);
-        if (!part) break;
-        if (!node) return node;
-        node = (node as Record<string, unknown>)[part];
-        if (end === -1) break;
-        start = end + 1;
-      }
-      return node;
+      return walkPath(context, path);
     }
 
     let node: unknown = this.oData;
@@ -1565,18 +1516,7 @@ export default class SignalModel<T extends object = Record<string, unknown>> ext
         }
       }
     }
-    while (start < resolvedPath.length) {
-      const end = resolvedPath.indexOf("/", start);
-      const part = end === -1 ? resolvedPath.substring(start) : resolvedPath.substring(start, end);
-      if (!part) break;
-      if (!node) {
-        return node;
-      }
-      node = (node as Record<string, unknown>)[part];
-      if (end === -1) break;
-      start = end + 1;
-    }
-    return node;
+    return walkPath(node, resolvedPath, start);
   }
 
   /**
@@ -1601,25 +1541,8 @@ export default class SignalModel<T extends object = Record<string, unknown>> ext
     return null;
   }
 
-  /**
-   * Whether a write at `path` would land in a prototype instead of in the data: through a
-   * `__proto__` segment, or through something the data only inherits, like `constructor` or
-   * a method. JSONModel makes such a write. `walk`: the caller has seen a reason to look.
-   */
   private _leadsIntoPrototype(path: string, walk = false): boolean {
-    // Runs on every write, and nearly every path ends here
-    if (!walk && !path.includes("__proto__") && !path.includes("constructor")) return false;
-    const parts = path.substring(1).split("/");
-    // Wherever it is: autoCreatePaths may create the objects before it
-    if (parts.includes("__proto__")) return true;
-    let node: unknown = this.oData;
-    // Walked as _getObject does, so also through a truthy primitive: it has a prototype too.
-    // Not the last segment: there, "constructor" becomes a property of the data.
-    for (let i = 0; i < parts.length - 1 && node; i++) {
-      if (!Object.hasOwn(node, parts[i]) && parts[i] in Object(node)) return true;
-      node = (node as Record<string, unknown>)[parts[i]];
-    }
-    return false;
+    return leadsIntoPrototype(this.oData, path, walk);
   }
 
   /**
@@ -1985,20 +1908,6 @@ export default class SignalModel<T extends object = Record<string, unknown>> ext
     this.registry.destroy();
     super.destroy();
   }
-}
-
-/**
- * The path a write with an empty segment goes to: JSONModel reads the parent up to that
- * segment, so "//name" is written at "/name", where the bindings are.
- */
-function withoutEmptySegment(path: string): string {
-  const lastSlash = path.lastIndexOf("/");
-  const name = path.substring(lastSlash + 1);
-  if (!name) return path;
-  let parent = path.substring(0, lastSlash);
-  const empty = parent.indexOf("//");
-  if (empty >= 0) parent = parent.substring(0, empty);
-  return `${parent.replace(/\/+$/, "")}/${name}`;
 }
 
 // eslint-disable-next-line @typescript-eslint/unbound-method -- compared, and called with the model
