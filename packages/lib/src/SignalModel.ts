@@ -374,7 +374,7 @@ export default class SignalModel<T extends object = Record<string, unknown>> ext
       } finally {
         this._writeDepth--;
         // Also after an error of the payload: the rows it changed until then are changed
-        for (const binding of this._listBindings) binding._onMerge("/");
+        this._finishMerge("/");
       }
       this._observeData(this.oData);
       // The data itself as payload, after changes made to it directly: nothing to merge,
@@ -1168,6 +1168,15 @@ export default class SignalModel<T extends object = Record<string, unknown>> ext
 
   private _startMerge(): void {
     for (const binding of this._listBindings) binding._beforeMerge();
+  }
+
+  private _finishMerge(path: string): void {
+    if (this._listBindings.size === 0) return;
+    const sharedCopies =
+      this._listBindings.size > 1
+        ? new Map<string, unknown[] | Record<string, unknown>>()
+        : undefined;
+    for (const binding of this._listBindings) binding._onMerge(path, sharedCopies);
   }
 
   /** Used by binding classes, not part of the public API. @internal */
