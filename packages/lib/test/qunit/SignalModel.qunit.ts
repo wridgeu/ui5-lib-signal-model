@@ -1897,5 +1897,25 @@ QUnit.module(
         model.destroy();
       },
     );
+
+    QUnit.test(
+      "a tree binding without a control has no expand(), a subclass keeps its own",
+      (assert) => {
+        const model = new SignalModel<Record<string, unknown>>({ tree: [{ n: 1 }] });
+        const binding = model.bindTree("/tree") as unknown as Record<string, unknown>;
+        assert.strictEqual(binding.expand, undefined, "as in JSONModel");
+        assert.deepEqual(
+          Object.getOwnPropertyNames(binding).filter((k) => /expand|collapse/.test(k)),
+          [],
+        );
+        const Sub = (
+          binding.constructor as unknown as {
+            extend(n: string, o: object): new (...a: unknown[]) => { expand(): string };
+          }
+        ).extend("test.SubTree", { expand: () => "own" });
+        assert.strictEqual(new Sub(model, "/tree").expand(), "own");
+        model.destroy();
+      },
+    );
   },
 );
