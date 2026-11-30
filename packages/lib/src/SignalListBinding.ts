@@ -156,7 +156,7 @@ export default class SignalListBinding extends ClientListBinding {
    *
    * @internal
    */
-  _onMerge(path: string): void {
+  _onMerge(path: string, sharedCopies?: Map<string, unknown[] | Record<string, unknown>>): void {
     const own = this._subscribedPath;
     if (!own) return;
     const below = this._below;
@@ -176,7 +176,7 @@ export default class SignalListBinding extends ClientListBinding {
       return;
     }
     if (!internal.bUseExtendedChangeDetection && !this._merged && !this._rowChanged) {
-      this._copyRows();
+      this._copyRows(internal.bSuspended ? undefined : sharedCopies);
     }
     this._merged = true;
     if (wholeList) {
@@ -209,15 +209,26 @@ export default class SignalListBinding extends ClientListBinding {
    * row. JSONModel's list is left with the rows from before the merge: give this one its
    * own rows too. They stay until the next update(), also over further merges.
    */
-  private _copyRows(): void {
+  private _copyRows(sharedCopies?: Map<string, unknown[] | Record<string, unknown>>): void {
     if (this._ownRows) return;
     const internal = asInternal(this);
+    const key = this._subscribedPath;
+    if (sharedCopies && key) {
+      const existing = sharedCopies.get(key);
+      if (existing) {
+        internal.oList = existing;
+        this._ownRows = true;
+        return;
+      }
+    }
     const rows = internal.oList;
-    internal.oList = deepExtend(Array.isArray(rows) ? [] : {}, rows) as
+    const copy = deepExtend(Array.isArray(rows) ? [] : {}, rows) as
       | unknown[]
       | Record<string, unknown>;
     // The copy leaves out a hole at the end
-    if (Array.isArray(rows)) (internal.oList as unknown[]).length = rows.length;
+    if (Array.isArray(rows)) (copy as unknown[]).length = rows.length;
+    if (sharedCopies && key) sharedCopies.set(key, copy);
+    internal.oList = copy;
     this._ownRows = true;
   }
 
