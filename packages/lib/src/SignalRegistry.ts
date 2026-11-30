@@ -7,6 +7,8 @@ type ValueResolver = (path: string) => unknown;
 export type Subscriber = FlushableBinding & {
   subscribe(): void;
   _showsAlready?(value: unknown): boolean;
+  /** See SignalPropertyBinding */
+  _sameAgain?: boolean;
 };
 
 /**
@@ -150,18 +152,23 @@ export default class SignalRegistry {
     notify = true,
     force = false,
   ): void {
-    const changed = notify && (force || !signalEquals(signal.get(), value));
+    const old = signal.get();
+    const changed = notify && (force || !signalEquals(old, value));
     signal.apply(value);
     if (!changed) return;
     const current = this.subscribers.get(path);
     if (!current) return;
+    // The same object again: something below it was written
+    const below = old === value && typeof value === "object" && value !== null;
     // Forced is the asynchronous write: not told to a binding that shows its value already
     if (current instanceof Set) {
       for (const binding of current) {
+        if (below) binding._sameAgain = true;
         if (!(force && binding._showsAlready?.(value))) scheduleFlush(binding, signal);
       }
-    } else if (!(force && current._showsAlready?.(value))) {
-      scheduleFlush(current, signal);
+    } else {
+      if (below) current._sameAgain = true;
+      if (!(force && current._showsAlready?.(value))) scheduleFlush(current, signal);
     }
   }
 

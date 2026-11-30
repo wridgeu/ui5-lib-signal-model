@@ -1796,7 +1796,11 @@ export default class SignalModel<T extends object = Record<string, unknown>> ext
         ) {
           changed = true;
         }
-      } else if (!Object.is(oldValue, newValue)) {
+      } else if (
+        !Object.is(oldValue, newValue) &&
+        // The same time in another Date is no change, as for JSONModel's bindings
+        !(oldValue instanceof Date && newValue instanceof Date && deepEqual(oldValue, newValue))
+      ) {
         changed = true;
         // A list binding compares values: another instance with the same content is no change
         let rowChanged: boolean | undefined;

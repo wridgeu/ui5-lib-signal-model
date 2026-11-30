@@ -1344,7 +1344,10 @@ QUnit.module(
       assert.strictEqual(JSON.stringify(seen), '{"events":1,"real":1}', "a write below the object");
       model.setProperty("/address", { street: "Main St 1", city: "Paris" });
       await tick();
-      assert.strictEqual(JSON.stringify(seen), '{"events":2,"real":1}', "an equal object");
+      assert.strictEqual(JSON.stringify(seen), '{"events":1,"real":1}', "an equal object");
+      model.setProperty("/address", model.getProperty("/address"));
+      await tick();
+      assert.strictEqual(JSON.stringify(seen), '{"events":2,"real":1}', "the same object again");
 
       // A list keyed by the row object after a merge that changed nothing
       const list = model.bindList("/rows");
@@ -1957,28 +1960,121 @@ QUnit.module(
       },
     );
 
-    QUnit.test("an equal Date is no change for a binding, as in JSONModel", async (assert) => {
-      const data = (): Record<string, unknown> => ({ row: { due: new Date(2026, 1, 2), n: 1 } });
-      for (const model of [
-        new JSONModel(data()),
-        new SignalModel<Record<string, unknown>>(data()),
-        new SignalModel<Record<string, unknown>>(data(), { syncUpdates: true }),
-      ]) {
+    QUnit.test(
+      "equal data in another object is no change for a binding, as in JSONModel",
+      async (assert) => {
+        const data = (): Record<string, unknown> => ({
+          row: { due: new Date(2026, 1, 2), keys: ["a"], at: { x: 1 } },
+        });
+        for (const model of [
+          new JSONModel(data()),
+          new SignalModel<Record<string, unknown>>(data()),
+          new SignalModel<Record<string, unknown>>(data(), { syncUpdates: true }),
+        ]) {
+          const events: string[] = [];
+          for (const name of ["due", "keys", "at"]) {
+            const binding = model.bindProperty("/row/" + name);
+            binding.initialize();
+            binding.attachChange(() => events.push(name));
+          }
+          const signal = model instanceof SignalModel;
+          model.setProperty("/row/due", new Date(2026, 1, 2));
+          model.setProperty("/row/keys", ["a"]);
+          model.setProperty("/row", data().row);
+          model.setData(data());
+          model.setData(data(), true);
+          await Promise.resolve();
+          // Also for the check a refresh makes while the update is still queued
+          model.setProperty("/row/keys", ["a"]);
+          model.refresh();
+          await Promise.resolve();
+          assert.deepEqual(events, [], "equal data");
+          model.setProperty("/row/due", new Date(2026, 1, 3));
+          model.setProperty("/row/keys", ["b"]);
+          await Promise.resolve();
+          assert.deepEqual(events.splice(0), ["due", "keys"], "other data");
+          // Where the two differ on purpose: a write below the object
+          model.setProperty("/row/at/x", 2);
+          await Promise.resolve();
+          // JSONModel sees it only where its binding holds an older copy, as after the merge above
+          if (signal) assert.deepEqual(events, ["at"], "a write below");
+          events.length = 0;
+          // The write below is not lost when an equal object replaces the one it changed
+          model.setProperty("/row/at/x", 3);
+          model.setProperty("/row/at", { x: 3 });
+          await Promise.resolve();
+          assert.ok(!signal || events.includes("at"), "a write below, then an equal object");
+          model.destroy();
+        }
+      },
+    );
+
+    QUnit.test(
+      "a handler that throws an Error without a string form does not stop the others",
+      async (assert) => {
+        const model = new SignalModel<Record<string, unknown>>({ a: 1, b: 1 });
+        const told: unknown[] = [];
+        const first = model.bindProperty("/a");
+        first.initialize();
+        first.attachChange(() => {
+          const error = new Error("x");
+          error.toString = () => {
+            throw new Error("no");
+          };
+          Object.defineProperty(error, "message", {
+            get: () => {
+              throw new Error("no");
+            },
+          });
+          throw error;
+        });
+        const second = model.bindProperty("/b");
+        second.initialize();
+        second.attachChange(() => told.push(second.getValue()));
+        model.setProperty("/a", 2);
+        model.setProperty("/b", 2);
+        await Promise.resolve();
+        assert.deepEqual(told, [2], "the binding after it is told");
+        model.destroy();
+      },
+    );
+
+    QUnit.test("a computed that returns the same Date again tells its binding", async (assert) => {
+      const model = new SignalModel<Record<string, unknown>>({ x: 0 });
+      const date = new Date(0);
+      model.createComputed("/c", ["/x"], (x) => {
+        date.setTime(x as number);
+        return date;
+      });
+      let events = 0;
+      const binding = model.bindProperty("/c");
+      binding.initialize();
+      binding.attachChange(() => events++);
+      model.setProperty("/x", 1);
+      await Promise.resolve();
+      model.setProperty("/x", 2);
+      await Promise.resolve();
+      assert.strictEqual(events, 2);
+      model.destroy();
+    });
+
+    QUnit.test(
+      "a merge of an equal Date does not tell the binding of its parent",
+      async (assert) => {
+        const model = new SignalModel<Record<string, unknown>>({ o: { d: new Date(5), n: 1 } });
         let events = 0;
-        const binding = model.bindProperty("/row/due");
+        const binding = model.bindProperty("/o");
         binding.initialize();
         binding.attachChange(() => events++);
-        model.setProperty("/row/due", new Date(2026, 1, 2));
-        model.setProperty("/row", data().row);
-        model.setData(data());
-        model.setData(data(), true);
+        model.setData({ o: { d: new Date(5), n: 1 } }, true);
+        model.mergeProperty("/o", { d: new Date(5) });
         await Promise.resolve();
-        assert.strictEqual(events, 0, "equal dates");
-        model.setProperty("/row/due", new Date(2026, 1, 3));
+        assert.strictEqual(events, 0, "equal");
+        model.mergeProperty("/o", { d: new Date(6) });
         await Promise.resolve();
-        assert.strictEqual(events, 1, "another day");
+        assert.strictEqual(events, 1, "another time");
         model.destroy();
-      }
-    });
+      },
+    );
   },
 );
