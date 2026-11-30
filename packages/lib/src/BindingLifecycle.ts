@@ -72,6 +72,10 @@ export function detachHeldBinding(binding: Binding, host: HeldBindingHost): void
     } catch {
       // A computed that fails: nothing to show
     }
+  } else if (cancelFlush(held, true)) {
+    // An undelivered deferred (bAsyncUpdate) write was still pending when the last handler left:
+    // mark as unseen so re-attaching catches up on it.
+    held._seenWrites = host.writes - 1;
   }
   held._seenMerges = host.merges;
   held._held = false;

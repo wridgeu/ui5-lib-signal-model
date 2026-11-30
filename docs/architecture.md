@@ -57,7 +57,7 @@ sequenceDiagram
 - **Error isolation**: The flush reads the current value (`signal.get()`, inside `try/catch` so a throwing computed cannot abort the batch), then updates the binding. A binding on a computed has a watcher, which fires at most once between `watch()` calls, so the flush re-arms it first. For direct property bindings, the already-read value is passed straight to `_checkUpdateFromSignal`, avoiding a second path traversal.
 - **Cancelled updates**: An update earlier in a batch can destroy a binding or move it to another path (a list re-using an item for a different row). `cancelFlush()` then removes the binding from the batch being processed as well, so the value of its old path is not applied to it.
 
-When `bAsyncUpdate=true` is passed to `setProperty`, synchronous signal notification is skipped. Dirty paths are recorded in a `Set` and synced once in a single `setTimeout` pass with deduplicated ancestor invalidation. See [Batching and `bAsyncUpdate`](#batching-and-basyncupdate).
+When `bAsyncUpdate=true` is passed to `setProperty`, signals are still updated synchronously (so `getSignal()` and computeds never lag behind `oData`), while binding notifications are routed to `FlushQueue`'s deferred `setTimeout(0)` macrotask queue. See [Batching and `bAsyncUpdate`](#batching-and-basyncupdate).
 
 ## When the Signal of a Path Is Replaced
 
@@ -90,8 +90,8 @@ flowchart LR
   Anc --> Below["index lookup: refresh<br/>signals below path"]
   Below --> Arr{"parent is<br/>an array?"}
   Arr -->|"Yes"| Len["refresh length<br/>(or elements, if length was written)"]
-  Mode -->|"true"| Defer["Record in _pendingAsyncPaths<br/>schedule single setTimeout(0)"]
-  Defer --> Sync["Same steps once per dirty path,<br/>ancestors deduplicated"]
+  Mode -->|"true"| Defer["Update signals synchronously;<br/>route binding flushes to setTimeout(0)"]
+  Defer --> Sync["FlushQueue delivers deduplicated<br/>deferred bindings in one macrotask"]
 ```
 
 Cost of the index: creating a signal adds one entry per ancestor path (about 0.2 µs per binding in a model-only measurement with 2000 bindings). Before the index existed, a write of an object or array value scanned every signal in the registry, which made "replace every row object" quadratic: 2000 row writes with 2000 bindings took about 75 ms and now take about 1.3 ms.
@@ -159,14 +159,14 @@ The cost is one loop over the list bindings per merge and one per value the merg
 
 JSONModel's `setProperty` accepts a `bAsyncUpdate` flag that defers `checkUpdate` into a `setTimeout`, collapsing N synchronous `setProperty` calls into a single binding check pass. This is SAP's recommended workaround for the O(N²) problem documented in [openui5 issue 2600](https://github.com/UI5/openui5/issues/2600).
 
-SignalModel supports this flag with targeted dirty-path tracking: when `bAsyncUpdate=true`, data is written immediately and the resolved path is recorded in `_pendingAsyncPaths`. A single `setTimeout` syncs only the dirty paths, the signals below them and their deduplicated ancestor signals (O(1) for sparse updates, O(N) for full-batch updates). A read of a computed, `getSignal`, a synchronous write and a binding's `refresh()` do that sync at once, so a computed read through the model never shows a value from before such a write. A computed you hold yourself (the return value of `createComputed` or `getSignal`) follows at the timer. Pending timers are cleared on `destroy()`. Without the flag (default), SignalModel uses its push-based microtask flush which provides O(1) per-path notification.
+SignalModel supports this flag without splitting truth between `oData` and signals: when `bAsyncUpdate=true`, `oData` and the affected signals are updated immediately, while `FlushQueue` routes the resulting binding notifications into a deferred `setTimeout(0)` queue. Any subsequent synchronous write, merge, or `refresh()` promotes or clears pending deferred updates for that model (matching JSONModel cancelling its timer), and `destroy()` clears them. Because signals stay live, `getSignal()` and computeds always see the latest value immediately.
 
 ## Microtask vs Macrotask Scheduling
 
 SignalModel has two scheduling paths depending on how `setProperty` is called:
 
-- **Default (no `bAsyncUpdate`):** signal changes fire synchronously, and the FlushQueue batches binding updates via `queueMicrotask`. Microtasks run before the browser paints, so the first frame always shows correct data.
-- **`bAsyncUpdate=true`:** signal notifications are skipped entirely during the `setProperty` loop. A single `setTimeout` syncs the signals of the written paths afterward (see above). The bindings on a written path are told also when its signal already holds the value: a binding that wrote the path itself (two-way) may show another one, and compares for itself. This uses the same macrotask scheduling as JSONModel's `bAsyncUpdate` -- the browser may render one stale frame before bindings update.
+- **Default (no `bAsyncUpdate`):** signals update synchronously, and `FlushQueue` batches binding updates via `queueMicrotask`. Microtasks run before the browser paints, so the first frame always shows correct data.
+- **`bAsyncUpdate=true`:** signals still update synchronously, while `FlushQueue` defers binding delivery to a single `setTimeout(0)` macrotask. This uses the same macrotask scheduling as JSONModel's `bAsyncUpdate` -- the browser may render one stale frame before bindings update.
 
 The browser event loop processes work in this order:
 
