@@ -23,7 +23,7 @@ npm install ui5-lib-signal-model
 ```
 
 > [!NOTE]
-> The npm package ships both `dist/` and `src/` to support multiple serving options (pre-built, transpile-from-source, static serving). See the [library README](packages/lib/README.md#serving-the-library) for details.
+> The npm package (~1.1 MB unpacked) ships both `dist/` (minified, `-dbg.js`, source maps, and `.d.ts`) and `src/` to support multiple serving options (pre-built, transpile-from-source, static serving). At runtime, a UI5 app only loads `library-preload.js`: **~64 kB minified (~17 kB gzipped)**, including the bundled `signal-polyfill`. See the [library README](packages/lib/README.md#serving-the-library) for details.
 
 For TypeScript, add `"ui5-lib-signal-model"` to `compilerOptions.types` in your `tsconfig.json` (alongside `@openui5/types`).
 
