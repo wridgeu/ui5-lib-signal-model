@@ -227,7 +227,7 @@ ui5-lib-signal-model/
   package.json                    # workspaces: ["packages/*"]
   tsconfig.base.json              # TypeScript ~6.0, strict
   .oxlintrc.json / .oxfmtrc.json  # linting/formatting
-  .husky/ + commitlint            # commit hooks
+  .githooks/ + commitlint         # native git hooks
 
   packages/
     lib/

@@ -34,7 +34,7 @@
     "wdio:fuzz": "node scripts/run-fuzz.mjs",
     "fuzz": "node ./scripts/run-with-server.mjs --ready-url http://localhost:8080 --server-script start:lib --test-script wdio:fuzz",
     "commitlint": "commitlint --last",
-    "prepare": "husky"
+    "prepare": "git config core.hooksPath .githooks"
   },
   "lint-staged": {
     "{packages,scripts}/**/*.{ts,js,mjs}": [
@@ -51,7 +51,6 @@
     "@wdio/local-runner": "^9.32.0",
     "@wdio/mocha-framework": "^9.32.0",
     "@wdio/spec-reporter": "^9.32.0",
-    "husky": "^9.1.7",
     "lint-staged": "^17.6.3",
     "oxfmt": "^0.81.0",
     "oxlint": "^1.96.0",

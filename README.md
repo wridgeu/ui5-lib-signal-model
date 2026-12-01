@@ -144,7 +144,7 @@ npm run bench:memory:render                           # regenerate memory chart 
 
 ### Commits
 
-This repo uses [Conventional Commits](https://www.conventionalcommits.org/). [commitlint](https://commitlint.js.org/) and [husky](https://typicode.github.io/husky/) enforce the format. Pre-commit hooks run `oxlint --fix` and `oxfmt` on staged files.
+This repo uses [Conventional Commits](https://www.conventionalcommits.org/). Native Git hooks in `.githooks/` (configured automatically via `core.hooksPath` on `npm install`, or manually with `git config core.hooksPath .githooks`) run [commitlint](https://commitlint.js.org/) on `commit-msg`, and `lint-staged` (`oxlint --fix` and `oxfmt` on staged files) plus `npm run typecheck` on `pre-commit`.
 
 ## Contributing
 

@@ -48,7 +48,7 @@ Restructure the repository for public consumption. Split the 530-line root READM
 
 ## Development
   - npm install, npm run start, npm run test:qunit, npm run check, npm run build
-  - Commit convention (conventional commits, enforced by commitlint + husky)
+  - Commit convention (conventional commits, enforced by commitlint + native git hooks in .githooks/)
 
 ## Contributing
   - Contributions welcome, PRs and issues appreciated
