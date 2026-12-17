@@ -104,9 +104,35 @@ npm run lint:fix   # auto-fix lint issues
 ### Build
 
 ```bash
-npm run build  # library → packages/lib/dist/
-npm run clean  # remove dist and .ui5 caches
+npm run build               # library → packages/lib/dist/
+npm run build --workspaces  # demo app and library
+npm run clean               # remove dist and .ui5 caches
 ```
+
+#### Why the library builds declarations separately
+
+Use `npm run build` for a publishable library. Running `ui5 build` alone skips
+declaration generation. The generator in `ui5-tooling-transpile` 3.14.1 calls
+`ts.createCompilerHost`, which TypeScript 7.1 no longer exposes. UI5 can report
+success even when that call fails and `dist/index.d.ts` is missing.
+
+The [library configuration](packages/lib/ui5.yaml) disables that generator.
+After UI5 builds the JavaScript, [build-declarations.mjs](scripts/build-declarations.mjs)
+uses `typescript/sync` to emit declarations and maps. It wraps each declaration
+in an ambient module, rewrites relative imports to UI5 resource names, adjusts
+the maps and lists the modules in `dist/index.d.ts`. This lets consumers import
+`ui5/model/signal/SignalModel` without copying the demo's source aliases.
+
+After building, run the CI check that compiles the demo against `dist/index.d.ts`
+with the library source alias disabled.
+
+```bash
+npm exec -- tsc --noEmit -p packages/demo-app/tsconfig.built.json
+```
+
+Once the plugin supports TypeScript 7, remove `generateDts: false` and the
+post-build script together. Verify the consumer check on a clean build and
+confirm that the declaration maps still point to the packaged sources.
 
 ### Benchmark
 

@@ -19,6 +19,8 @@ builder:
     - name: ui5-tooling-transpile-task
       afterTask: replaceVersion
       configuration:
+        # scripts/build-declarations.mjs handles TypeScript 7 declarations after ui5 build.
+        generateDts: false
         omitTSFromBuildResult: true
         transformModulesToUI5: true
     - name: ui5-tooling-modules-task

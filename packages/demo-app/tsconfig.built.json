@@ -1,0 +1,7 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "types": ["@openui5/types", "ui5-lib-signal-model"]
+  },
+  "include": ["webapp/**/*.ts"]
+}
