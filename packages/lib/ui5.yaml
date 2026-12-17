@@ -19,6 +19,8 @@ builder:
     - name: ui5-tooling-transpile-task
       afterTask: replaceVersion
       configuration:
+        # The plugin's declaration generator requires the legacy compiler API.
+        generateDts: false
         omitTSFromBuildResult: true
         transformModulesToUI5: true
     - name: ui5-tooling-modules-task

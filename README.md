@@ -103,8 +103,13 @@ npm run lint:fix   # auto-fix lint issues
 
 ### Build
 
+The library build uses TypeScript 7.1 (`typescript/sync`) to emit declarations and
+source maps after UI5 builds the JavaScript. Run the npm build script to include
+the UI5 module declarations referenced by `dist/index.d.ts`.
+
 ```bash
 npm run build  # library → packages/lib/dist/
+npm run build --workspaces  # demo app and library
 npm run clean  # remove dist and .ui5 caches
 ```
 
