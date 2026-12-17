@@ -19,7 +19,7 @@ builder:
     - name: ui5-tooling-transpile-task
       afterTask: replaceVersion
       configuration:
-        # The plugin's declaration generator requires the legacy compiler API.
+        # scripts/build-declarations.mjs handles TypeScript 7 declarations after ui5 build.
         generateDts: false
         omitTSFromBuildResult: true
         transformModulesToUI5: true
